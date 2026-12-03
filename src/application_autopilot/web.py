@@ -1648,12 +1648,26 @@ def _candidate_profile_editor(candidate_profile: dict, german_profile: dict, edi
         st.caption("These private edits control matching and the AI application brief. The archived master CV and source documents stay unchanged. Tick each language you want ApplyPath to use as confirmed matching evidence.")
         with st.form("candidate_profile_edits_form"):
             st.markdown("**Language versions**")
+            language_data = edits.get("languages") or []
+            if not language_data:
+                # The CV import doesn't fill languages, so this list starts empty for new users. An empty
+                # list gives st.data_editor no columns at all ("empty", nothing to type into); an empty
+                # typed table keeps the columns and the "+" button to add rows.
+                import pandas as pd
+
+                language_data = pd.DataFrame({
+                    "language_en": pd.Series(dtype="string"), "level_en": pd.Series(dtype="string"),
+                    "language_de": pd.Series(dtype="string"), "level_de": pd.Series(dtype="string"),
+                    "confirmed": pd.Series(dtype="bool"),
+                })
             language_rows = st.data_editor(
-                edits.get("languages", []),
+                language_data,
                 key="candidate_profile_language_editor",
                 hide_index=True,
                 num_rows="dynamic",
                 width="stretch",
+                # Saved rows come back with keys sorted alphabetically; keep a fixed, readable order.
+                column_order=("language_en", "level_en", "language_de", "level_de", "confirmed"),
                 column_config={
                     "language_en": st.column_config.TextColumn("Language · English", required=True),
                     "level_en": st.column_config.TextColumn("Level / wording · English"),
