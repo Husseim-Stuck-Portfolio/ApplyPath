@@ -40,6 +40,28 @@ class LanguageRequirementTests(unittest.TestCase):
         self.assertEqual(found["German"]["stated_level"], "C1")
         self.assertTrue(found["German"]["confirmed_level_recorded"])
 
+    def test_each_language_keeps_its_own_clause(self) -> None:
+        # Real posting line: "vorteilhaft" applies to French only; each language gets its own level.
+        found = _languages("Sehr gute Deutsch- und gute Englischkenntnisse, französisch Kenntnisse vorteilhaft")
+        self.assertEqual(found["German"]["posting_language"], "Mentioned in posting")
+        self.assertEqual(found["German"]["stated_level"], "sehr gute")
+        self.assertEqual(found["English"]["posting_language"], "Mentioned in posting")
+        self.assertEqual(found["English"]["stated_level"], "gute")
+        self.assertEqual(found["French"]["posting_language"], "Preferred language in posting")
+
+    def test_level_belongs_to_the_nearest_language(self) -> None:
+        found = _languages("Englisch fließend und Deutsch Grundkenntnisse.")
+        self.assertEqual(found["English"]["stated_level"], "fließend")
+        self.assertEqual(found["German"]["stated_level"], "grundkenntnisse")
+        found = _languages("Deutsch und Englisch fließend.")
+        self.assertEqual(found["German"]["stated_level"], "fließend")
+
+    def test_marker_before_a_list_applies_to_every_language(self) -> None:
+        found = _languages("You need German, English and French.")
+        self.assertEqual({item["posting_language"] for item in found.values()}, {"Required language in posting"})
+        found = _languages("Erforderlich: Deutsch, Englisch.")
+        self.assertEqual(found["English"]["posting_language"], "Required language in posting")
+
     def test_no_false_positive(self) -> None:
         self.assertEqual(_languages("Erfahrung mit QGIS und PostGIS."), {})
 

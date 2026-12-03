@@ -13,7 +13,7 @@ from application_autopilot.db import database_path
 # Same language detection as the fit ranking, so the comparison table and the score agree.
 # Regexes keep accented letters and German compounds ("Französischkenntnisse"), which the
 # ASCII-only tokenizer below cannot match.
-from application_autopilot.fit_ranking import LANGUAGE_PATTERNS
+from application_autopilot.fit_ranking import LANGUAGE_PATTERNS, LEVEL_WORDS
 
 
 REQUIRED_MARKERS = ("required", "must have", "must-have", "essential", "mandatory", "minimum requirement", "you need",
@@ -61,23 +61,55 @@ def _skill_context(text: str, aliases: tuple[str, ...]) -> tuple[bool, str]:
     return False, ""
 
 
+_LEVEL_PATTERN = re.compile(
+    r"\b(?:[abc][12]|" + "|".join(re.escape(word) for word in sorted(LEVEL_WORDS, key=len, reverse=True)) + r")\b"
+)
+
+
+def _level_near(segment: str, offset: int) -> str | None:
+    """Level word or CEFR code closest before the language name in a segment, otherwise just after it."""
+    levels = list(_LEVEL_PATTERN.finditer(segment))
+    before = [item for item in levels if item.end() <= offset]
+    after = [item for item in levels if item.start() >= offset]
+    chosen = max(before, key=lambda item: (item.end(), len(item.group(0)))) if before else (after[0] if after else None)
+    if chosen is None:
+        return None
+    return chosen.group(0).upper() if re.fullmatch(r"[abc][12]", chosen.group(0)) else chosen.group(0)
+
+
 def _language_context(text: str, pattern: str) -> dict | None:
-    lowered = text.casefold()
+    # lower() rather than casefold(): casefold() turns "ß" into "ss", which shifts positions
+    # between the lowered text and the original sentence.
+    lowered = text.lower()
     for match in re.finditer(pattern, lowered):
         position = match.start()
         start = max(lowered.rfind(mark, 0, position) for mark in (".", "\n", ";", "!", "?")) + 1
         end_candidates = [index for index in (lowered.find(".", position), lowered.find("\n", position), lowered.find(";", position), lowered.find("!", position), lowered.find("?", position)) if index >= 0]
         end = min(end_candidates) if end_candidates else min(len(text), position + 180)
-        sentence = " ".join(text[start:end].split())[:260]
-        normalized = sentence.casefold()
-        level = re.search(r"\b(?:a[12]|b[12]|c[12])\b", normalized)
-        if any(marker in normalized for marker in REQUIRED_MARKERS):
-            requirement = "Required language in posting"
-        elif any(marker in normalized for marker in PREFERRED_MARKERS):
-            requirement = "Preferred language in posting"
-        else:
-            requirement = "Mentioned in posting"
-        return {"posting_language": requirement, "stated_level": level.group(0).upper() if level else "Not specified"}
+        # A sentence often lists several languages ("Sehr gute Deutsch- und gute Englischkenntnisse,
+        # Französischkenntnisse vorteilhaft"). Work on this language's own clause (between commas or a
+        # colon) so a marker or level meant for another language is not applied to this one.
+        clause_start = max(lowered.rfind(mark, start, position) for mark in (",", ":")) + 1
+        clause_start = max(clause_start, start)
+        next_comma = lowered.find(",", match.end(), end)
+        clause_end = next_comma if next_comma >= 0 else end
+        # Requirement: the last marker up to the end of this clause. Markers in later clauses belong to
+        # later languages; an earlier one still applies to a list ("You need German, English and French").
+        scope = lowered[start:clause_end]
+        markers = [(scope.rfind(marker), "Required language in posting") for marker in REQUIRED_MARKERS]
+        markers += [(scope.rfind(marker), "Preferred language in posting") for marker in PREFERRED_MARKERS]
+        found = max((item for item in markers if item[0] >= 0), default=None)
+        requirement = found[1] if found else "Mentioned in posting"
+        # Level: first in this language's part of the clause ("Englisch fließend und Deutsch
+        # Grundkenntnisse" → split at "und"), then in the whole clause ("Deutsch und Englisch fließend").
+        clause = lowered[clause_start:clause_end]
+        offset = position - clause_start
+        joins = list(re.finditer(r"\s(?:und|and|sowie|oder|or)\s|&", clause))
+        part_start = max((item.end() for item in joins if item.end() <= offset), default=0)
+        part_end = min((item.start() for item in joins if item.start() >= offset), default=len(clause))
+        stated_level = (_level_near(clause[part_start:part_end], offset - part_start)
+                        or _level_near(clause, offset) or "Not specified")
+        return {"posting_language": requirement, "stated_level": stated_level}
     return None
 
 
