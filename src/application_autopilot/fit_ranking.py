@@ -264,6 +264,34 @@ def location_score(job: dict, job_text: str) -> tuple[float, str]:
     return 0.55, "Location listed · check fit"
 
 
+_YEARS = re.compile(r"(\d{1,2})\s*\+?\s*(?:years?|yrs|jahren?)\b")
+_EXPERIENCE_WORDS = ("experience", "erfahrung", "berufspraxis")
+# Years that describe the company ("seit 40 Jahren", "since 1985", "for over 30 years") are not a requirement.
+_NOT_A_REQUIREMENT_BEFORE = ("seit", "since")
+MAX_REQUIRED_YEARS = 15
+
+
+def required_experience_years(lowered_text: str) -> list[int]:
+    """Years of experience a posting asks for, e.g. "5+ years of experience", "mindestens 3 Jahre
+    Berufserfahrung", "Berufserfahrung von 5 Jahren". A number of years only counts when an experience
+    word is close by in the same sentence; "seit 40 Jahren" (company history) does not count."""
+    found: list[int] = []
+    for match in _YEARS.finditer(lowered_text):
+        value = int(match.group(1))
+        if not 1 <= value <= MAX_REQUIRED_YEARS:
+            continue
+        before = lowered_text[max(0, match.start() - 40):match.start()]
+        after = lowered_text[match.end():match.end() + 40]
+        # Stay inside the sentence.
+        before = re.split(r"[.!?\n;]", before)[-1]
+        after = re.split(r"[.!?\n;]", after)[0]
+        if any(re.search(rf"\b{word}\b\W*(?:\w+\W+)?$", before) for word in _NOT_A_REQUIREMENT_BEFORE):
+            continue
+        if any(word in before or word in after for word in _EXPERIENCE_WORDS):
+            found.append(value)
+    return found
+
+
 def rank_job(job: dict, match_result: dict, evidence: dict, preferences: dict | None = None, *, today: date | None = None, posting_language: str = "") -> dict:
     """Score one saved job. ``match_result`` comes from ``matching.match_job``."""
     preferences = preferences or load_ranking_preferences()
@@ -331,7 +359,7 @@ def rank_job(job: dict, match_result: dict, evidence: dict, preferences: dict | 
         seniority_ratio, seniority_note = 0.0, "Title says " + ", ".join(seniority_hits[:2])
         flags.append("Above preferred seniority: " + ", ".join(seniority_hits[:2]))
     else:
-        years = [int(value) for value in re.findall(r"(\d{1,2})\+?\s*(?:years|jahre)", lowered_full)]
+        years = required_experience_years(lowered_full)
         if years and max(years) >= 6:
             seniority_ratio, seniority_note = 0.35, f"Asks for {max(years)}+ years"
             flags.append(f"Asks for {max(years)}+ years of experience")
