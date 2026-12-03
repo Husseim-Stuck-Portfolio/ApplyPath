@@ -44,6 +44,10 @@ CSS = """
   [data-testid="stSidebar"] .stButton button:hover { background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.08); color: #fff; }
   [data-testid="stSidebar"] [data-testid="stBaseButton-primary"] { background: linear-gradient(120deg,rgba(43,192,178,.32),rgba(47,111,176,.28)) !important; border-color: rgba(120,220,210,.35) !important; color: #fff !important; box-shadow: none !important; }
   [data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: .18rem; }
+  /* Streamlit gives markdown blocks margin-bottom:-1rem to offset its default 1rem gap.
+     With the tighter sidebar gap above, that pulls custom HTML (brand, section labels,
+     Search pulse card) under the next element, so reset it here. */
+  [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] { margin-bottom: 0; }
   .ap-brand { display: flex; align-items: center; gap: .6rem; margin: .2rem 0 .1rem; }
   .ap-brand-mark { width: 2.2rem; height: 2.2rem; border-radius: 12px; display: grid; place-items: center; background: linear-gradient(135deg,#2bc0b2,#2f6fb0); font-size: 1.15rem; box-shadow: 0 6px 16px rgba(43,192,178,.35); }
   .ap-brand-name { font-weight: 800; letter-spacing: .08em; font-size: .95rem; color: #fff; }
