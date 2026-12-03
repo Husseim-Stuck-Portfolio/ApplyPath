@@ -30,6 +30,7 @@ from datetime import datetime
 from pathlib import Path
 
 ALLOWED_PREFIXES = (
+    "applypath ",
     "application-autopilot ",
     "pip install ",
     "python -m pip install ",
