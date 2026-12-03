@@ -2756,20 +2756,17 @@ def _connections_tab() -> None:
             st.rerun()
         executable = claude_code_path()
         if executable:
-            if selected_provider == "claude_code":
-                ready, status_message = claude_subscription_status()
+            # One status slot above the button: Refresh updates it instead of adding a second message.
+            status_slot = st.container()
+            refresh_status = st.button("Refresh Claude Code sign-in status", key="connections_refresh_claude_status")
+            if selected_provider == "claude_code" or refresh_status:
+                ready, status_message = claude_subscription_status(force=refresh_status)
                 if ready:
-                    st.success(status_message)
+                    status_slot.success(status_message)
                 else:
-                    st.warning(status_message)
+                    status_slot.warning(status_message)
             else:
-                st.caption("Claude Code sign-in was not checked because another provider is selected. Claude Code is only needed for its optional interactive workspace and background draft-generation queue.")
-            if st.button("Refresh Claude Code sign-in status", key="connections_refresh_claude_status"):
-                ready, status_message = claude_subscription_status(force=True)
-                if ready:
-                    st.success(status_message)
-                else:
-                    st.warning(status_message)
+                status_slot.caption("Claude Code sign-in was not checked because another provider is selected. Claude Code is only needed for its optional interactive workspace and background draft-generation queue.")
             if st.button("Open Claude Code sign-in in Terminal", key="connections_open_claude_login", width="stretch"):
                 try:
                     open_claude_login_terminal(database_path().parent)
