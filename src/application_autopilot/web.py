@@ -2197,7 +2197,7 @@ def _sources_settings_tab() -> None:
         st.rerun()
     with st.container(border=True):
         st.markdown("### Add a search keyword")
-        with st.form("add_custom_keyword_form"):
+        with st.form("add_custom_keyword_form", clear_on_submit=True):
             new_keyword = st.text_input("Keyword or role phrase", placeholder="e.g. Project Manager")
             add_keyword = st.form_submit_button("Add keyword")
         if add_keyword:
@@ -2761,20 +2761,17 @@ def _connections_tab() -> None:
             st.rerun()
         executable = claude_code_path()
         if executable:
-            if selected_provider == "claude_code":
-                ready, status_message = claude_subscription_status()
+            # One status slot above the button: Refresh updates it instead of adding a second message.
+            status_slot = st.container()
+            refresh_status = st.button("Refresh Claude Code sign-in status", key="connections_refresh_claude_status")
+            if selected_provider == "claude_code" or refresh_status:
+                ready, status_message = claude_subscription_status(force=refresh_status)
                 if ready:
-                    st.success(status_message)
+                    status_slot.success(status_message)
                 else:
-                    st.warning(status_message)
+                    status_slot.warning(status_message)
             else:
-                st.caption("Claude Code sign-in was not checked because another provider is selected. Claude Code is only needed for its optional interactive workspace and background draft-generation queue.")
-            if st.button("Refresh Claude Code sign-in status", key="connections_refresh_claude_status"):
-                ready, status_message = claude_subscription_status(force=True)
-                if ready:
-                    st.success(status_message)
-                else:
-                    st.warning(status_message)
+                status_slot.caption("Claude Code sign-in was not checked because another provider is selected. Claude Code is only needed for its optional interactive workspace and background draft-generation queue.")
             if st.button("Open Claude Code sign-in in Terminal", key="connections_open_claude_login", width="stretch"):
                 try:
                     open_claude_login_terminal(database_path().parent)
@@ -5080,12 +5077,15 @@ def _application_desk_tab(jobs: list[dict]) -> None:
         "Choose one shortlisted role. The Python helper opens the employer site in a visible browser, can open one clearly labelled Apply action after you confirm it, fills only confirmed contact details, uploads the PDFs you select, and waits for your final review before submission.",
     )
     jobs = [job for job in jobs if job.get("status") not in {"rejected", "not_interested", "closed"}]
-    if not jobs:
-        st.info("There are no active positions ready for application preparation. Rejected and closed roles remain visible in Job overview and Pipeline outcomes.")
-        return
     data_dir = database_path().parent
     profile = load_application_profile(data_dir)
     profile_ready = bool(profile.get("email") and (profile.get("full_name") or (profile.get("first_name") and profile.get("last_name"))))
+    if not jobs:
+        st.info("There are no active positions ready for application preparation. Rejected and closed roles remain visible in Job overview and Pipeline outcomes.")
+        # Contact details don't depend on a job: keep them editable before the first role is saved.
+        with st.expander("Contact details for application forms · review, edit or add", expanded=not profile_ready):
+            web_pages.contact_details_editor(data_dir)
+        return
     contact_count = sum(bool(profile.get(key)) for key, _ in PROFILE_FIELDS)
     setup, documents, browser, tracker = st.columns(4)
     with setup:

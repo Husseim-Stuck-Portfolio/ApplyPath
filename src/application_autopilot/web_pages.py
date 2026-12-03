@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import zlib
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -666,14 +667,18 @@ def rank_and_triage(ctx, jobs: list[dict]) -> None:
                 "Integrity": {"clean": "✓ clean", "caution": "⚠ review", "suspicious": "⛔ suspicious"}.get(integrity["verdict"], "—"),
                 "Posting": str(job.get("url") or "") or None,
             })
+        # Selection is stored by row position. Tie the widget key to the listed job IDs so a selection
+        # resets when rows change (filter, stage action, deletion) instead of pointing at another job.
+        listed_ids = "-".join(str(item["ID"]) for item in table)
         event = st.dataframe(
             table,
             hide_index=True,
             width="stretch",
-            height=min(620, 42 + 35 * len(table)),
+            # Header and rows are 35 px each, plus a 3 px border: no empty strip under the last row.
+            height=min(620, 38 + 35 * len(table)),
             on_select="rerun",
             selection_mode="multi-row",
-            key="rank_table",
+            key=f"rank_table_{zlib.crc32(listed_ids.encode())}",
             column_config={
                 "ID": st.column_config.NumberColumn(width="small"),
                 "Score": st.column_config.ProgressColumn("Score", min_value=0, max_value=100, format="%d", width="small"),
@@ -3518,10 +3523,12 @@ def contact_details_editor(data_dir) -> None:
         profile = {}
     custom = load_custom_contact_fields(data_dir)
     if st.session_state.pop("_contact_saved", False):
-        st.session_state.pop("contact_edit_mode", None)
+        # Removing the toggle's state left the switch drawn as "on" while the page showed the
+        # read-only table. A new widget key gives a fresh switch that starts off.
+        st.session_state["contact_edit_version"] = st.session_state.get("contact_edit_version", 0) + 1
         st.success("Contact details saved privately.")
     st.caption("These details are stored locally by default. If you approve an employer form or submission, the selected fields are sent to that employer. Python fills only empty, clearly labelled contact fields; salary, work authorisation and legal answers belong in Answer library.")
-    editing = st.toggle("✏️ Edit contact details", key="contact_edit_mode")
+    editing = st.toggle("✏️ Edit contact details", key=f"contact_edit_mode_{st.session_state.get('contact_edit_version', 0)}")
     if not editing:
         reveal = st.checkbox("Show the actual saved values on this screen", key="application_profile_reveal_values")
         st.dataframe([
