@@ -1559,11 +1559,11 @@ def _render_english_candidate_profile(candidate_profile: dict, master_resume: di
         for role in confirmed_experience:
             title = str(role.get("source_title") or role.get("title") or "Role")
             employer = str(
-    			role.get("employer_display")
-    			or role.get("employer")
-    			or role.get("company")
-    			or "Employer not listed"
-			)
+                role.get("employer_display")
+                or role.get("employer")
+                or role.get("company")
+                or "Employer not listed"
+            )
             start = str(role.get("start_date") or "")[:7]
             end = str(role.get("end_date") or "")[:7]
             dates = f" · {start}–{end}" if start or end else ""
