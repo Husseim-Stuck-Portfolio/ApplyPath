@@ -72,7 +72,7 @@ LANGUAGE_PATTERNS = {
     "Czech": r"\b(?:czech|tschechisch(?:kenntnisse)?)\b",
 }
 REQUIRED_MARKERS = ("required", "must", "essential", "mandatory", "need", "erforderlich", "voraussetzung", "zwingend", "setzen voraus", "bringst", "verfügst", "you have", "you bring")
-PREFERRED_MARKERS = ("preferred", "nice to have", "plus", "bonus", "advantage", "wünschenswert", "von vorteil", "ideally", "idealerweise")
+PREFERRED_MARKERS = ("preferred", "nice to have", "plus", "bonus", "advantage", "wünschenswert", "von vorteil", "vorteilhaft", "ideally", "idealerweise")
 DEADLINE_MARKERS = r"(?:application deadline|deadline|apply by|apply before|closing date|closes on|bewerbungsschluss|bewerbungsfrist|bis zum|bis spätestens|spätestens bis)"
 MONTHS = {
     "january": 1, "jan": 1, "januar": 1, "february": 2, "feb": 2, "februar": 2, "march": 3, "mar": 3, "märz": 3, "maerz": 3,
