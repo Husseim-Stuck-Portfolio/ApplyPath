@@ -51,6 +51,7 @@ Thumbs.db
 # Local editor and AI-agent settings may contain account or machine-specific data.
 .claude/
 .codex/
+.agents/
 .playwright-browsers/
 
 # Local diagnostic output can contain user-entered application content.

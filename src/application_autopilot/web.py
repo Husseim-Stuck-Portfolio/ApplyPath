@@ -2192,7 +2192,7 @@ def _sources_settings_tab() -> None:
         st.rerun()
     with st.container(border=True):
         st.markdown("### Add a search keyword")
-        with st.form("add_custom_keyword_form"):
+        with st.form("add_custom_keyword_form", clear_on_submit=True):
             new_keyword = st.text_input("Keyword or role phrase", placeholder="e.g. Project Manager")
             add_keyword = st.form_submit_button("Add keyword")
         if add_keyword:
