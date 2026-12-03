@@ -33,7 +33,7 @@ Both installers have a check-only mode: ./install.sh --check or .\install.ps1 -C
 
 ## Run
 
-macOS:
+macOS: double-click `ApplyPath.command` in this folder (created by the installer, which can also add a Desktop shortcut), or run:
 
     ./run.sh
 
