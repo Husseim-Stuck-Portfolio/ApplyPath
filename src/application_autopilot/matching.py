@@ -10,17 +10,16 @@ from application_autopilot.skill_intelligence import SKILL_ALIASES
 from application_autopilot.candidate_skills import load_skill_overrides
 from application_autopilot.candidate_profile_edits import apply_candidate_profile_edits, load_candidate_profile_edits
 from application_autopilot.db import database_path
+# Same language detection as the fit ranking, so the comparison table and the score agree.
+# Regexes keep accented letters and German compounds ("Französischkenntnisse"), which the
+# ASCII-only tokenizer below cannot match.
+from application_autopilot.fit_ranking import LANGUAGE_PATTERNS
 
 
-REQUIRED_MARKERS = ("required", "must have", "must-have", "essential", "mandatory", "minimum requirement", "you need")
-PREFERRED_MARKERS = ("preferred", "nice to have", "nice-to-have", "desirable", "bonus", "ideally", "advantage")
-LANGUAGE_ALIASES = {
-    "English": ("English", "Englisch"),
-    "Spanish": ("Spanish", "Español", "Spanish language"),
-    "Czech": ("Czech", "Czech language", "Tschechisch"),
-    "German": ("German", "Deutsch", "German language"),
-    "French": ("French", "Français", "French language"),
-}
+REQUIRED_MARKERS = ("required", "must have", "must-have", "essential", "mandatory", "minimum requirement", "you need",
+                    "erforderlich", "voraussetzung", "zwingend", "setzen voraus")
+PREFERRED_MARKERS = ("preferred", "nice to have", "nice-to-have", "desirable", "bonus", "ideally", "advantage",
+                     "von vorteil", "vorteilhaft", "wünschenswert", "idealerweise")
 
 
 @lru_cache(maxsize=1024)
@@ -62,12 +61,10 @@ def _skill_context(text: str, aliases: tuple[str, ...]) -> tuple[bool, str]:
     return False, ""
 
 
-def _language_context(text: str, aliases: tuple[str, ...]) -> dict | None:
+def _language_context(text: str, pattern: str) -> dict | None:
     lowered = text.casefold()
-    for alias in aliases:
-        if not _phrase_present(alias, lowered):
-            continue
-        position = lowered.find(alias.casefold())
+    for match in re.finditer(pattern, lowered):
+        position = match.start()
         start = max(lowered.rfind(mark, 0, position) for mark in (".", "\n", ";", "!", "?")) + 1
         end_candidates = [index for index in (lowered.find(".", position), lowered.find("\n", position), lowered.find(";", position), lowered.find("!", position), lowered.find("?", position)) if index >= 0]
         end = min(end_candidates) if end_candidates else min(len(text), position + 180)
@@ -242,8 +239,8 @@ def match_job(job: dict, evidence: dict, configured_keywords: list[str]) -> dict
         })
     language_requirements = []
     confirmed_languages = evidence.get("confirmed_languages", [])
-    for language, aliases in LANGUAGE_ALIASES.items():
-        context = _language_context(job_text, aliases)
+    for language, pattern in LANGUAGE_PATTERNS.items():
+        context = _language_context(job_text, pattern)
         if context is None:
             continue
         candidate_matches = [term for term in confirmed_languages if _phrase_present(language, term)]
