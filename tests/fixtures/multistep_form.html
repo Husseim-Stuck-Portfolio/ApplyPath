@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><title>Bewerbung · Schritt</title></head>
+<body>
+<form id="f" onsubmit="return false">
+  <section id="s1">
+    <h2>Schritt 1 · Persönliche Daten</h2>
+    <label for="vn">Vorname</label><input id="vn" name="vn" required>
+    <button type="button" onclick="document.getElementById('s1').hidden = true; document.getElementById('s2').hidden = false;">Weiter</button>
+    <button type="button">Zurück</button>
+  </section>
+  <section id="s2" hidden>
+    <h2>Schritt 2 · Unterlagen</h2>
+    <label for="stadt">Stadt</label><input id="stadt" name="stadt">
+    <button type="submit" id="send" onclick="document.body.innerHTML = '<h1>Vielen Dank für Ihre Bewerbung</h1>';">Bewerbung absenden</button>
+  </section>
+</form>
+</body></html>

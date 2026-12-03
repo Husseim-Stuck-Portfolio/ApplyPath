@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "applypath"
+version = "0.1.0"
+description = "Local-first job search and application preparation workspace"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["streamlit>=1.49", "keyring>=25"]
+
+[project.optional-dependencies]
+browser = ["playwright>=1.50"]
+ats = ["pypdf>=4"]
+
+[project.scripts]
+applypath = "application_autopilot.cli:main"
+application-autopilot = "application_autopilot.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+application_autopilot = ["hiringcafe_searches.json", "greenhouse_searches.json", "job_search_config.json", "resources/*/*"]

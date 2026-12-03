@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="de">
+<head><meta charset="utf-8"><title>Bewerbungsformular · Beispiel GmbH</title></head>
+<body>
+<h1>Online bewerben · Operations Analyst (m/w/d)</h1>
+<form id="bewerbung" onsubmit="event.preventDefault(); document.body.innerHTML = '<h2>Vielen Dank für Ihre Bewerbung!</h2><p>Ihre Bewerbung ist bei uns eingegangen.</p>';">
+  <div class="row"><div class="lbl">Vor- und Nachname *</div><input id="name" type="text" required></div>
+  <div class="row"><label for="mittel">Zweiter Vorname</label><input id="mittel" type="text"></div>
+  <div class="row"><label for="mail">E-Mail-Adresse *</label><input id="mail" type="email" required></div>
+  <div class="row"><label for="tel">Telefonnummer</label><input id="tel" type="text"></div>
+  <div class="row"><label for="ort">Wohnort</label><input id="ort" type="text"></div>
+  <div class="row"><label for="plz">PLZ</label><input id="plz" type="text"></div>
+  <div class="row"><label for="strasse">Straße und Hausnr.</label><input id="strasse" type="text"></div>
+  <div class="row"><label for="foto">Bewerbungsfoto (freiwillig)</label><input id="foto" type="file" accept="image/*"></div>
+  <div class="row"><label for="docs">Bewerbungsunterlagen (Lebenslauf, Anschreiben, Zeugnisse)</label><input id="docs" type="file" multiple accept=".pdf,.doc,.docx"></div>
+  <div class="row"><label for="zeugnis">Arbeitszeugnisse</label><input id="zeugnis" type="file" accept=".pdf"></div>
+  <div class="row"><label for="motivation">Warum möchten Sie bei uns arbeiten?</label><textarea id="motivation"></textarea></div>
+  <div class="row"><label for="crm">Welche CRM-Software nutzen Sie?</label><input id="crm" type="text"></div>
+  <div class="row"><label for="sprache">Deutschkenntnisse</label>
+    <select id="sprache"><option value="">Bitte auswählen</option><option value="a">Grundkenntnisse</option><option value="b">Gute Kenntnisse</option><option value="c">Verhandlungssicher</option></select></div>
+  <div class="row"><label for="gehalt">Gehaltsvorstellung (brutto/Jahr)</label><input id="gehalt" type="text"></div>
+  <div class="row"><label for="titel">Aktuelle Position</label><input id="titel" type="text" value="Project Coordinatr"></div>
+  <div class="row"><label><input id="dsgvo" type="checkbox"> Ich habe die Datenschutzerklärung gelesen und bin einverstanden.</label></div>
+  <button type="submit">Bewerbung absenden</button>
+</form>
+</body>
+</html>

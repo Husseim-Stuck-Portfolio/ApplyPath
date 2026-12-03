@@ -1,0 +1,24 @@
+name: Bug report
+description: Report a reproducible ApplyPath problem
+body:
+  - type: markdown
+    attributes:
+      value: "Do not include candidate data, credentials, private URLs, real application screenshots, or local file paths."
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: ApplyPath version and operating system
+    validations:
+      required: true

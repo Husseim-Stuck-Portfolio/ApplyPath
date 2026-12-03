@@ -1,0 +1,40 @@
+# Network and data-flow behavior
+
+ApplyPath has no analytics or telemetry service. Streamlit usage statistics are disabled in the project configuration and both launch scripts. Job records, candidate profiles, answers, and documents are stored locally by default. Opening the dashboard does not run scheduled tracker sync in a new installation.
+
+Some features inherently contact another service. The app must keep these actions user-initiated and explain what data is sent:
+
+| Action | Data that leaves the computer | Control |
+|---|---|---|
+| Search a public job source | Search terms, selected location/scope, request metadata | User presses Search; source provider receives the request. |
+| Open an employer page or submit a form | Browser request data; an approved submission sends the user's form answers and documents to that employer | User opens the page and approves each submission. |
+| Use Claude Code for a structured AI task | The prompt and included selected text, which may contain job-posting text, candidate facts, answers, or documents | User invokes the task. **Claude Code sends prompts to an AI service for processing.** Review the included text first. |
+| Use a remote OpenAI-compatible AI endpoint | The selected prompt and text included in it; the API key is sent to the configured endpoint for authentication | ApplyPath sends a request only after the user starts an AI task. The endpoint provider's retention, privacy, and billing terms apply. |
+| Use an OpenAI-compatible endpoint on localhost | The selected prompt and text included in it, sent to the local service at the configured loopback address | ApplyPath allows plain HTTP only for localhost/loopback endpoints and does not send an API key unless the user enters one. Verify that the local service/model does not forward data elsewhere. |
+| Use an AI brief manually | The downloaded brief and any candidate files the user chooses to upload; may include candidate facts, job details, and approved answers | Upload happens outside ApplyPath, at the user's direction. Choose a provider or truly local tool whose privacy terms you accept. |
+| Sync with an external tracker | The selected job/status and the documents the user explicitly attaches; API credentials are used to authenticate | Integration is optional; sync or background scheduling must be explicitly enabled. |
+| Sync selected jobs to a cloud store | The selected job and source records | Explicit action; disabled unless configured. |
+| Share a community question | Only the reviewed question text, language, category, source type, ID, and empty aliases from the downloaded JSON | ApplyPath only prepares a local download. The user manually submits an issue or pull request; GitHub receives the content only if the user submits it. Answers, aliases, employer names/IDs, dates, links, notes, and profile data are not exported. |
+
+## Accounts and services
+
+No account is required for local job tracking, candidate profile editing, search configuration, the private answer library, or manual document preparation. AI starts disabled. There is no ApplyPath account or hosted profile service.
+
+- **Cloudflare Worker and Supabase:** not required. The app can run without both. They are used only for the optional cloud-copy feature for selected job records.
+- **Reactive Resume:** the built-in full-CV importer accepts a Reactive Resume JSON export, so a user may need an account to create that file. The built-in Apply now/tracker workflow requires a Reactive Resume account, a read-only API key, and a Full access tracking key. The Full access key can delete data in Reactive Resume, even though ApplyPath does not use it to delete. Local job management, private answers, and document preparation work without these keys; the built-in Apply now runner does not.
+- **AI:** optional. Claude Code needs a Claude sign-in if selected. A remote OpenAI-compatible endpoint needs whatever account/key its provider requires. A genuinely local Ollama/LM Studio-compatible endpoint can work without a provider account. AI can be turned off.
+- **GitHub:** needed only if the user chooses to submit a community issue or pull request. The app does not upload or push contributions.
+- **LinkedIn:** ApplyPath never signs in or fetches profile data. A LinkedIn account is only needed if the user chooses to download an archive directly from LinkedIn for their own local review.
+- **Employer websites:** the user may need an account to apply on a particular employer's site; that sign-in occurs in the visible browser flow.
+
+For a strict offline workflow, import job postings and CV files from local files, choose a local-only AI service or keep AI off, disable external integrations, and do not open employer sites. Public-source searches and job applications cannot work without network requests. A localhost AI URL alone cannot guarantee that the model service will not relay requests elsewhere; check how that service is configured. ApplyPath does not claim that public searches or employer actions are offline.
+
+The local dashboard binds to 127.0.0.1. No ApplyPath-operated server receives user data. Background tracker polling is off by default in ApplyPath. Do not enable a schedule unless you understand that it contacts the configured tracker.
+
+## Review checklist for contributors
+
+- No analytics SDK, crash reporter, or automatic upload is permitted.
+- Do not add a network call to page load, app startup, or a background worker without a visible setting and clear data-flow explanation.
+- Tests should mock or use local fixture servers for external requests.
+- Never send profile answers, CVs, or documents to job sources or cloud sync.
+- Do not add automatic GitHub publishing; community submissions must remain user-reviewed and manually submitted.

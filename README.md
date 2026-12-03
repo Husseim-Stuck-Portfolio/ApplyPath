@@ -1,0 +1,102 @@
+# ApplyPath
+
+ApplyPath is a local-first workspace for organizing a job search: discover roles, keep a pipeline, prepare application materials, get help with repetitive form entry, and track follow-ups. Application records stay on your computer unless you explicitly configure an integration.
+
+## AI processing disclosure
+
+AI starts disabled so you can use the local features without configuring an AI account. When you choose Claude Code for extraction, translation, drafting, review, or form assistance, **Claude Code sends prompts to an AI service for processing**. You can instead choose any OpenAI-compatible remote API or a compatible local model service such as Ollama or LM Studio. One-shot AI actions use the provider you select. The interactive job workspace and background multi-role draft generation queue currently require Claude Code. A remote provider receives the selected prompt and text included with it; a local endpoint keeps the request on this computer only if its model service is configured to stay local. Review the content and provider terms before each task. You can also download a job brief and upload it yourself to any AI service; that brief can contain candidate facts, job details, and approved answers. ApplyPath does not publish your answers to the community; community contributions are a separate, opt-in action.
+
+## What it does
+
+- Search supported public job sources and import employer posting links you choose.
+- Keep a local job inventory with ranking, shortlist, pipeline, and follow-up views.
+- Prepare and review application drafts using facts you supplied.
+- Assist with form filling in a visible browser session.
+- Learn from questions and answers locally.
+- Track interviews and outcomes through optional integrations.
+
+ApplyPath does not invent candidate facts, solve CAPTCHAs, enter passwords or one-time codes, or submit an employer application without your explicit approval for that application. An unclear submission is recorded as unknown and must be resolved before retrying.
+
+## Install
+
+Python 3.11 or newer is required.
+
+macOS, from this folder:
+
+    ./install.sh
+
+Windows PowerShell:
+
+    .\install.ps1
+
+Both installers have a check-only mode: ./install.sh --check or .\install.ps1 -Check. Setup creates a project-local virtual environment and `.playwright-browsers` folder, downloads the package dependencies and Playwright Chromium, and does not configure external accounts or request credentials. Those downloads use ordinary package and browser-distribution requests; they do not include your CV or job-search profile. The environment and browser files are ignored by Git. After setup, ApplyPath has no analytics or telemetry and does not automatically upload profile data. Searches, AI requests, employer pages/submissions, and configured integrations send the information needed for those actions when you invoke them. See NETWORK_BEHAVIOR.md. Use a project-managed Python environment or an OS-managed package installer. If Python is missing, install it from python.org or your OS package manager and rerun setup.
+
+## Run
+
+macOS:
+
+    ./run.sh
+
+Windows:
+
+    .\run.ps1
+
+The dashboard opens locally. For command-line help, activate the environment and run applypath --help. The original application-autopilot command remains as a compatibility alias.
+
+## Accounts and what is optional
+
+You can run local job tracking, edit your profile and search terms, keep a private answer library, and prepare documents without creating any external account. ApplyPath has no app account or hosted profile service.
+
+- **Cloudflare and Supabase:** you do not need either account. They are only for optional cloud copies of selected job records.
+- **Reactive Resume:** the built-in full-CV importer accepts a Reactive Resume JSON export, so you may need an account to create that file. The built-in **Apply now** and tracker workflow requires a Reactive Resume account plus a read-only API key and a Full access tracking key. That Full access key can delete data in Reactive Resume, even though ApplyPath does not use it to delete. Without those keys, local search, private answers, and document preparation still work; the built-in Apply now runner does not. Other CV file formats are not yet supported by the importer.
+- **AI provider:** optional. Claude Code needs its own sign-in; a remote OpenAI-compatible service needs the account/key required by its provider; a compatible local model can work without a provider account. You can turn AI off.
+- **GitHub:** needed only to submit a question suggestion to the community. ApplyPath prepares a reviewed download but never pushes or uploads it.
+- **LinkedIn:** only needed if you choose to download your Experience and Skills archive yourself. ApplyPath never signs in or fetches your profile.
+- **Employer site:** a particular job site may require its own account to apply. ApplyPath uses the site's visible browser page.
+
+See NETWORK_BEHAVIOR.md for the specific information each action sends.
+
+## Data and privacy
+
+- By default, ApplyPath stores its database, profile, answer library, documents, and browser profile in a local .application-autopilot folder. Keep it private and backed up.
+- Local file permissions restrict access where the operating system supports them; ApplyPath does not encrypt these files. Optional Reactive Resume and cloud credentials in `.env` are plain text, so keep that file private, never commit it, and protect the device with your operating system's disk encryption. For an AI API key, prefer the OS credential vault over the unencrypted local-file option.
+- The public repository should contain application code, synthetic test fixtures, reusable question/skill seed data, and documentation only.
+- Local answers and profile data are not included in community contributions. Sharing is opt-in; review every proposed contribution before exporting or submitting it.
+- AI processing is separate from community sharing. Claude Code sends prompts to an AI service for processing when you invoke an AI feature. Remote compatible providers also receive selected prompts; a local provider is only local if its service does not relay them. See the disclosure above.
+- Optional services such as Reactive Resume or a user-managed cloud store receive data only when you configure and invoke the relevant integration.
+- ApplyPath has no analytics or telemetry. Public job searches, employer pages/submissions, AI requests, and configured tracker syncs use the network when you explicitly invoke those features. See NETWORK_BEHAVIOR.md for the data sent by each action.
+- Do not put credentials, private application records, real résumés, browser profiles, or logs in issues or pull requests. Report security issues privately using SECURITY.md.
+
+## Set up your profile
+
+New users should upload a complete Reactive Resume JSON export and review their CV. The current importer accepts this JSON format only; a Reactive Resume account may be needed to create the export. Compare it with any LinkedIn Experience and Skills data you choose to download yourself. ApplyPath does not import LinkedIn archives, sign in to LinkedIn, or fetch profile pages. Users can add or remove skill phrases and edit job-search terms. See PROFILE_SETUP.md. LinkedIn passwords and session cookies are never requested.
+
+## Development
+
+    python3 -m venv .venv
+    source .venv/bin/activate
+    python -m pip install -e '.[browser]'
+    python -m pip install pytest
+    playwright install chromium
+    python -m pytest -q tests
+
+On Windows PowerShell, activate with .venv\Scripts\Activate.ps1. Browser tests use included synthetic local pages; they do not submit applications to employers.
+
+Run the public-data guard before opening a pull request:
+
+    python tools/privacy_guard.py
+    python tools/privacy_guard.py --staged
+
+## Contributing
+
+Read CONTRIBUTING.md and CODE_OF_CONDUCT.md before opening an issue or pull request. Good first contributions include documentation, synthetic form fixtures, accessibility fixes, new question/skill seed entries, and isolated public-source adapters.
+
+To suggest a generic question from the private Answer library or interview question bank, use its **Share generic question wording** section. Select and review the wording, remove identifying or confidential details, and download the question-only JSON. For one question, submit the wording through the **New reusable question** issue form. For a group, open a pull request that adds reviewed entries to `data/questions/public_seed.json` using `data/questions/schema.json`. The file omits answers, aliases, employer/job identifiers, dates, links, private notes, and candidate profile data; unknown custom category labels become `Other`. ApplyPath never pushes or uploads it. A GitHub account is required only for the submission step. See CONTRIBUTING.md.
+
+## Current release limits
+
+ApplyPath is based on a personal project and is being prepared for community use. A terminal install and local dashboard smoke check have been verified on macOS with Python 3.13. Windows has not been verified. The full browser automation suite could not be completed in the current managed environment because it blocks Chromium's macOS process startup; verify browser tests on a standard desktop or CI runner before describing browser automation as fully tested. Some source integrations require an account or a user-owned service. Check release notes for verified platform and integration status; do not assume a feature is live-verified from its presence in the interface.
+
+## License
+
+ApplyPath is distributed under the MIT License. Vendored resources retain their own license notices; see THIRD_PARTY_NOTICES.md.

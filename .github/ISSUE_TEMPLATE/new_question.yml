@@ -1,0 +1,24 @@
+name: New reusable question
+description: Suggest generic application or interview question wording
+body:
+  - type: markdown
+    attributes:
+      value: "Submit reusable question wording only. Do not include answers, people, employers, dates, contact details, or application stories."
+  - type: input
+    id: wording
+    attributes:
+      label: Generic question wording
+    validations:
+      required: true
+  - type: input
+    id: language
+    attributes:
+      label: Language
+    validations:
+      required: true
+  - type: input
+    id: category
+    attributes:
+      label: Category
+    validations:
+      required: true

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://applypath.org/schemas/public-questions-v1.json",
+  "title": "ApplyPath public question seed",
+  "type": "object",
+  "required": ["schema_version", "questions"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": 1},
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "text", "language", "category", "source", "aliases"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{2,63}$"},
+          "text": {"type": "string", "minLength": 3, "maxLength": 500},
+          "language": {"type": "string", "minLength": 2, "maxLength": 16},
+          "category": {"type": "string", "minLength": 2, "maxLength": 80},
+          "choice_options": {"type": "array", "items": {"type": "string", "maxLength": 200}},
+          "choice_type": {"enum": ["single", "multi", "toggle"]},
+          "skill_terms": {"type": "array", "items": {"type": "string", "maxLength": 100}},
+          "frequency": {"type": "integer", "minimum": 1},
+          "first_seen": {"type": "string", "format": "date"},
+          "source": {"enum": ["form", "interview", "user", "community"]},
+          "aliases": {"type": "array", "items": {"type": "string", "maxLength": 500}}
+        }
+      }
+    }
+  }
+}

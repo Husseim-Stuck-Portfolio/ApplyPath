@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "keywords": [],
+  "skill_keywords": [],
+  "scopes": [
+    {
+      "id": "local",
+      "label": "City or metro area",
+      "instructions": "Enter the city or metro area you want. Confirm commute and hybrid expectations in each posting."
+    },
+    {
+      "id": "country",
+      "label": "Country or region",
+      "instructions": "Enter the country or region you want. Confirm local eligibility and work authorization for each role."
+    },
+    {
+      "id": "region_remote",
+      "label": "Remote in a region",
+      "instructions": "Enter the region where you can work. Check the employer's eligible-country list."
+    },
+    {
+      "id": "worldwide_remote",
+      "label": "Worldwide remote",
+      "instructions": "Search for remote roles that explicitly allow applicants to work from anywhere. Verify eligibility in each posting."
+    }
+  ],
+  "platforms": [
+    {
+      "id": "linkedin",
+      "name": "LinkedIn Jobs",
+      "url": "https://www.linkedin.com/",
+      "url_mode": "linkedin",
+      "mode": "manual_portal",
+      "notes": "Search on LinkedIn, then review each employer's eligibility and work arrangement."
+    },
+    {
+      "id": "indeed",
+      "name": "Indeed",
+      "url": "https://www.indeed.com/",
+      "url_mode": "indeed",
+      "mode": "manual_portal",
+      "notes": "Search on Indeed and verify location, work arrangement, and employer requirements."
+    },
+    {
+      "id": "glassdoor",
+      "name": "Glassdoor Jobs",
+      "url": "https://www.glassdoor.com/Job/",
+      "mode": "manual_portal",
+      "notes": "Use the site's own search and filters."
+    },
+    {
+      "id": "wellfound",
+      "name": "Wellfound",
+      "url": "https://wellfound.com/jobs",
+      "mode": "manual_portal",
+      "notes": "Use the site's own search and filters for startup roles."
+    },
+    {
+      "id": "remoteok",
+      "name": "Remote OK",
+      "url": "https://remoteok.com/",
+      "mode": "manual_portal",
+      "notes": "A remote-job source. Confirm the countries where each role can be performed."
+    },
+    {
+      "id": "weworkremotely",
+      "name": "We Work Remotely",
+      "url": "https://weworkremotely.com/",
+      "mode": "manual_portal",
+      "notes": "A remote-job source. Confirm the countries where each role can be performed."
+    }
+  ],
+  "routing": [
+    {
+      "category": "General job boards",
+      "platforms": ["linkedin", "indeed", "glassdoor"]
+    },
+    {
+      "category": "Startup roles",
+      "platforms": ["linkedin", "wellfound"]
+    },
+    {
+      "category": "Remote-first roles",
+      "platforms": ["linkedin", "remoteok", "weworkremotely"]
+    }
+  ]
+}

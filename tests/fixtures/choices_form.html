@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="de">
+<head><meta charset="utf-8"><title>Choices</title>
+<style>.pill input{position:absolute;opacity:0;width:1px;height:1px}.pill{display:inline-block;padding:4px 8px;border:1px solid #999}</style></head>
+<body>
+<form id="f">
+  <div class="row"><label for="name">Name</label><input id="name" type="text"></div>
+  <div class="row">
+    <div class="q">Haben Sie eine gültige Arbeitserlaubnis für das Land, in dem Sie sich bewerben?</div>
+    <label class="pill"><input type="radio" name="permit" value="y"> Ja</label>
+    <label class="pill"><input type="radio" name="permit" value="n"> Nein</label>
+  </div>
+  <fieldset>
+    <legend>Which tools do you use?</legend>
+    <label><input type="checkbox" name="tools" value="py"> Python</label>
+    <label><input type="checkbox" name="tools" value="sql"> SQL</label>
+    <label><input type="checkbox" name="tools" value="r"> R</label>
+  </fieldset>
+  <div class="row"><label><input type="checkbox" id="relocate"> I am willing to relocate</label></div>
+  <div class="row"><label><input type="checkbox" id="consent"> Ich stimme der Datenschutzerklärung zu</label></div>
+  <button type="submit">Bewerbung absenden</button>
+</form>
+</body></html>
