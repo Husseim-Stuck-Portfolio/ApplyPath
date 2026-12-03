@@ -430,7 +430,7 @@ class PrefillTests(BrowserBase):
         self.assertEqual(self.value("#c6"), "10 Example Street")
         self.assertEqual(self.value("#c7"), "12345")
         self.assertEqual(self.value("#c8"), "Example City")
-        self.assertEqual(self.value("#c9"), "Example City")
+        self.assertEqual(self.value("#c9"), "Example Region")  # State/Province gets the region
         self.assertEqual(page.locator("#c10").input_value(), "CA")
         self.assertEqual(self.value("#c14"), "https://www.linkedin.com/in/example-profile")
         self.assertEqual(page.locator("#c1").input_value(), "")  # salutation left for you

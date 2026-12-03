@@ -319,7 +319,7 @@ class FormAICheckBrowserTests(TempDir):
                 if question.startswith("Warum"):
                     items.append({"token": field["token"], "action": "fill", "value": "Ich arbeite gern an klaren, gut organisierten Projekten.", "reason": "", "basis": "CV", "category": "Motivation and role fit"})
                 elif question.startswith("Welche CRM"):
-                    items.append({"token": field["token"], "action": "fill", "value": "HubSpot, Salesforce, Zoho CRM", "reason": "", "basis": "skills", "category": "Skills and tools"})
+                    items.append({"token": field["token"], "action": "fill", "value": "HubSpot, Salesforce", "reason": "", "basis": "skills", "category": "Skills and tools"})
                 elif question == "Deutschkenntnisse":
                     items.append({"token": field["token"], "action": "user", "value": "", "reason": "German level not confirmed", "basis": "", "category": "Languages"})
                 elif question == "Aktuelle Position":
@@ -334,7 +334,7 @@ class FormAICheckBrowserTests(TempDir):
                                              language="German", directory=self.dir, facts={"skills": ["HubSpot", "Salesforce"]})
         page = self.session.page
         self.assertEqual(page.locator("#motivation").input_value(), "Ich arbeite gern an klaren, gut organisierten Projekten.")
-        self.assertEqual(page.locator("#crm").input_value(), "HubSpot, Salesforce, Zoho CRM")
+        self.assertEqual(page.locator("#crm").input_value(), "HubSpot, Salesforce")
         self.assertEqual(page.locator("#titel").input_value(), "Project Coordinatr")  # flagged, never overwritten
         self.assertEqual(report["flagged"][0]["suggestion"], "Project Coordinator")
         self.assertEqual(page.locator("#gehalt").input_value(), "")
@@ -344,7 +344,7 @@ class FormAICheckBrowserTests(TempDir):
         self.assertEqual(len(drafts), 2)
         self.assertFalse(any(item["approved_for_reuse"] for item in drafts))
         self.assertTrue(any(item["question"] == "Deutschkenntnisse" for item in catalog["answers"]))
-        # you change one AI answer before submitting: it is learned as a correction
+        # you change one AI answer before submitting (adding Zoho CRM): it is learned as a correction
         page.fill("#crm", "")
         page.fill("#crm", "HubSpot, Salesforce, Zoho CRM")
         outcome = form_ai_check.learn_from_final(self.session, self.dir)
