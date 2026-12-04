@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import argparse
 import builtins
-import fcntl
 import json
 import os
 import re
@@ -36,6 +35,8 @@ import traceback
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+
+from application_autopilot import file_lock
 
 PROGRESS_FILE = "apply_progress.json"
 SESSION_DIR = Path("apply_sessions") / "current"
@@ -95,7 +96,7 @@ def load_progress(directory=None) -> dict[str, dict]:
 def set_progress(job_id: int, state: str, message: str = "", directory=None, **extra) -> None:
     path = _data_dir(directory) / PROGRESS_FILE
     with open(path.with_suffix(".lock"), "a+") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        file_lock.lock(lock)
         progress = load_progress(directory)
         entry = progress.get(str(job_id), {})
         history = entry.get("history", [])[-19:]
@@ -118,12 +119,8 @@ def read_session(directory=None) -> dict:
         return {}
     pid = int(state.get("pid") or 0)
     alive = False
-    if pid:
-        try:
-            os.kill(pid, 0)
-            alive = time.time() - float(state.get("heartbeat") or 0) < 90
-        except OSError:
-            alive = False
+    if pid and file_lock.process_alive(pid):
+        alive = time.time() - float(state.get("heartbeat") or 0) < 90
     state["alive"] = alive and state.get("status") not in {"finished", "stopped"}
     return state
 
@@ -388,7 +385,7 @@ def run_session(job_ids: list[int], directory: Path) -> int:
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with open(folder / "session.lock", "a+") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            file_lock.lock(lock, blocking=False)
         except BlockingIOError:
             print("Another application session is already running.")
             return 1

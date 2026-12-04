@@ -41,7 +41,8 @@ def chromium_available() -> bool:
 
 class TempDir(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        # Windows can't delete files a closing Chrome still holds: don't fail the test over the cleanup.
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.dir = Path(self.tmp.name)
         os.environ["APPLICATION_AUTOPILOT_DATA_DIR"] = self.tmp.name
 
@@ -667,7 +668,7 @@ class QuickFillBrowserTests(AutopilotChromeTests):
         def cli(*args):
             env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")}
             finished = subprocess.run([sys.executable, "-m", "application_autopilot", "--data-dir", str(self.dir), "apply", *args, "--json"],
-                                      capture_output=True, text=True, timeout=120, env=env)
+                                      capture_output=True, text=True, encoding="utf-8", timeout=120, env=env)
             return json.loads([line for line in finished.stdout.splitlines() if line.startswith("{")][-1])
 
         self.assertIn("not open", cli("autofill", str(job_id))["error"])  # Chrome not open yet

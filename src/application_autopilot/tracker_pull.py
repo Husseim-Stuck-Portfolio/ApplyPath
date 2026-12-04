@@ -36,7 +36,6 @@ dashboard is closed (``application-autopilot rx pull``).
 
 from __future__ import annotations
 
-import fcntl
 import os
 import plistlib
 import subprocess
@@ -45,6 +44,7 @@ import threading
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from application_autopilot import file_lock
 from application_autopilot.private_store import data_dir, load_json, save_json
 
 STATE_FILE = "tracker_pull.json"
@@ -275,7 +275,7 @@ def pull(directory=None, *, fetch_list=None, fetch_detail=None, close_ghosts: bo
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with open(folder / LOCK_FILE, "a+") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            file_lock.lock(lock, blocking=False)
         except BlockingIOError:
             return {"ok": False, "error": "Another sync is running.", "changes": []}
         state = load_state(directory)

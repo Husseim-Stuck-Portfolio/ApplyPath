@@ -446,7 +446,7 @@ class CliTests(unittest.TestCase):
             path = Path(folder) / "letter.md"
             path.write_text(AI_LETTER, encoding="utf-8")
             env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")}
-            finished = subprocess.run([sys.executable, "-m", "application_autopilot", "writing", "check", str(path)], capture_output=True, text=True, env=env, timeout=60)
+            finished = subprocess.run([sys.executable, "-m", "application_autopilot", "writing", "check", str(path)], capture_output=True, text=True, encoding="utf-8", env=env, timeout=60)
         self.assertEqual(finished.returncode, 2)
         self.assertIn("Sounds AI-written", finished.stdout)
 

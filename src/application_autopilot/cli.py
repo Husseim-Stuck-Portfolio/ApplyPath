@@ -820,7 +820,21 @@ def _run(args: argparse.Namespace) -> int:
         connection.close()
 
 
+def _use_utf8_output() -> None:
+    """Print in UTF-8 even when Windows gives a legacy code page (cp1252) to pipes.
+
+    Without this, the first non-Latin-1 character in the output (such as "●") made every command
+    fail on Windows with "'charmap' codec can't encode character".
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass  # replaced by a test or an object without reconfigure: leave it as is
+
+
 def main() -> int:
+    _use_utf8_output()
     try:
         load_local_environment()
         args = _parser().parse_args()
