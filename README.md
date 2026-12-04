@@ -21,15 +21,23 @@ ApplyPath does not invent candidate facts, solve CAPTCHAs, enter passwords or on
 
 ## Install
 
-Python 3.11 or newer is required.
+Python 3.11 or newer and Git are required.
 
-macOS, from this folder:
+Download the latest release with Git, so the **Update** button can install new versions later. macOS or Linux Terminal:
 
+    git clone https://github.com/Husseim-Stuck-Portfolio/ApplyPath.git
+    cd ApplyPath
+    git -c advice.detachedHead=false checkout "$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)"
     ./install.sh
 
 Windows PowerShell:
 
+    git clone https://github.com/Husseim-Stuck-Portfolio/ApplyPath.git
+    cd ApplyPath
+    git -c advice.detachedHead=false checkout (git tag --list 'v*' --sort=-v:refname | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } | Select-Object -First 1)
     .\install.ps1
+
+The `checkout` line moves the folder to the newest release. Without it you get the `main` branch, which is the development version: it works, but it never offers updates (update it with `git pull`). A copy downloaded as a ZIP file can't update itself either.
 
 Both installers have a check-only mode: `./install.sh --check` or `.\install.ps1 -Check`. Setup creates a project-local virtual environment and `.playwright-browsers` folder, downloads the package dependencies and Playwright Chromium, and does not configure external accounts or request credentials. On macOS 13, Playwright may not provide a compatible Chromium build; ApplyPath can use Google Chrome if it is installed, and the dashboard reports when browser-assisted applications are unavailable. These downloads use ordinary package and browser-distribution requests; they do not include your CV or job-search profile. The environment and browser files are ignored by Git. After setup, ApplyPath has no analytics or telemetry and does not automatically upload profile data. Searches, AI requests, employer pages/submissions, and configured integrations send the information needed for those actions when you invoke them. See NETWORK_BEHAVIOR.md. Use a project-managed Python environment or an OS-managed package installer. If Python is missing, install it from python.org or your OS package manager and rerun setup.
 
