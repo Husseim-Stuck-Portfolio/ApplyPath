@@ -57,7 +57,7 @@ from application_autopilot.db import (
 )
 from application_autopilot.matching import load_candidate_evidence, match_job
 from application_autopilot.fit_ranking import load_ranking_preferences, save_ranking_preferences
-from application_autopilot.location_search import display_place, get_place, matches_selected_places, place_aliases, place_options, selected_places as resolve_selected_places
+from application_autopilot.location_search import chip_label, country_places, display_place, get_place, matches_selected_places, place_aliases, place_label, place_options_for_countries, selected_places as resolve_selected_places
 from application_autopilot.search_preferences import default_excluded_job_types, excluded_title_hits, family_terms, load_role_families
 from application_autopilot.skill_intelligence import SKILL_ALIASES, SKILL_GROUPS, analyze_skill_demand
 from application_autopilot.language_detection import detect_job_language
@@ -662,6 +662,7 @@ def _record_matches_search(
     *,
     selected_places: list[dict] | None = None,
     radius_by_id: dict[str, int] | None = None,
+    remote_places: list[dict] | None = None,
 ) -> bool:
     title = str(record.get("title") or "")
     location = str(record.get("location") or "")
@@ -677,6 +678,8 @@ def _record_matches_search(
     is_remote = any(token in posting_text for token in remote_terms) and not any(token in posting_text for token in remote_exclusions)
     location_filter = " ".join(str(location_filter or "").split()).casefold()
     if region in {"local", "country"}:
+        if remote_places and is_remote and matches_selected_places(record, remote_places, include_description=True):
+            return True  # "Also remote jobs in my countries"
         if selected_places:
             return matches_selected_places(record, selected_places, radius_by_id=radius_by_id, include_description=is_remote)
         return bool(location_filter) and (
@@ -4207,12 +4210,19 @@ def _run_python_scan(
     *,
     selected_places: list[dict] | None = None,
     radius_by_id: dict[str, int] | None = None,
+    remote_places: list[dict] | None = None,
 ) -> list[dict]:
     merged: dict[str, dict] = {}
     failures: list[str] = []
     selected_places = selected_places or []
     radius_by_id = radius_by_id or {}
-    location_query = "; ".join(_location_query_variants(selected_places, location_filter))
+    remote_places = remote_places or []
+    location_variants = _location_query_variants(selected_places, location_filter)
+    # Remote jobs in the chosen countries: let the source pre-filter keep postings naming the country
+    # in any of its languages ("Deutschland", "Germany"…); _record_matches_search decides precisely.
+    for country in remote_places:
+        location_variants += [alias for alias in place_aliases(country) if alias.casefold() not in {item.casefold() for item in location_variants}]
+    location_query = "; ".join(item for item in location_variants if item)
     source_region = "region_remote" if selected_places and region == "worldwide_remote" else region
     if "Arbeitnow public API" in selected_sources:
         for term in search_terms:
@@ -4221,7 +4231,7 @@ def _run_python_scan(
                     preview = _preview_job({**item, "source": "arbeitnow"})
                     if not _record_matches_search(
                         preview, term, region, location_filter,
-                        selected_places=selected_places, radius_by_id=radius_by_id,
+                        selected_places=selected_places, radius_by_id=radius_by_id, remote_places=remote_places,
                     ):
                         continue
                     item["source"] = "arbeitnow"
@@ -4239,7 +4249,7 @@ def _run_python_scan(
             for record in records:
                 matched = [term for term in search_terms if _record_matches_search(
                     record, term, region, location_filter,
-                    selected_places=selected_places, radius_by_id=radius_by_id,
+                    selected_places=selected_places, radius_by_id=radius_by_id, remote_places=remote_places,
                 )]
                 if matched:
                     record["matched_search_terms"] = matched
@@ -4252,7 +4262,7 @@ def _run_python_scan(
             for record in feed_records:
                 matches = [term for term in search_terms if _record_matches_search(
                     record, term, region, location_filter,
-                    selected_places=selected_places, radius_by_id=radius_by_id,
+                    selected_places=selected_places, radius_by_id=radius_by_id, remote_places=remote_places,
                 )]
                 if matches:
                     record["matched_search_terms"] = matches
@@ -4262,12 +4272,12 @@ def _run_python_scan(
     if "HiringCafe read-only search" in selected_sources:
         for term in search_terms[:5]:
             try:
-                hiringcafe_location = "; ".join(display_place(place) for place in selected_places) or location_filter
+                hiringcafe_location = "; ".join(display_place(place) for place in [*selected_places, *remote_places]) or location_filter
                 for item in hiringcafe_search_jobs(term, limit=15, region=source_region, location=hiringcafe_location):
                     preview = _preview_job({**item, "source": "hiringcafe"})
                     if _record_matches_search(
                         preview, term, region, location_filter,
-                        selected_places=selected_places, radius_by_id=radius_by_id,
+                        selected_places=selected_places, radius_by_id=radius_by_id, remote_places=remote_places,
                     ):
                         item["source"] = "hiringcafe"
                         item["source_key"] = str(item.get("id") or "")
@@ -4283,7 +4293,7 @@ def _run_python_scan(
                     preview = _preview_job(item)
                     if _record_matches_search(
                         preview, term, region, location_filter,
-                        selected_places=selected_places, radius_by_id=radius_by_id,
+                        selected_places=selected_places, radius_by_id=radius_by_id, remote_places=remote_places,
                     ):
                         item["matched_search_terms"] = [term]
                         _merge_scan_record(merged, item, [term])
@@ -4353,71 +4363,135 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
         str(term).strip() for term in candidate_skill_terms if str(term).strip()
     ))
     boards = settings.get("company_boards", [])
-    scope_labels = {str(item["label"]): str(item["id"]) for item in SEARCH_CONFIG.get("scopes", [])}
     previous_scope = str(settings.get("preferred_scope") or "local")
-    scope_labels_list = list(scope_labels)
-    default_scope_label = next((label for label, scope_id in scope_labels.items() if scope_id == previous_scope), scope_labels_list[0])
-    if "discovery_scope" not in st.session_state:
-        st.session_state["discovery_scope"] = default_scope_label
-    scope_label = st.radio("Location scope", scope_labels_list, horizontal=True, key="discovery_scope")
-    region = scope_labels[scope_label]
+    country_by_code = {str(place["country_code"]).upper(): place for place in country_places()}
+
+    # Saved places (IDs, or free text for custom places). Kept in session state while the page is open.
     default_places = settings.get("selected_search_places")
     if not isinstance(default_places, list):
         legacy_location = str(settings.get("preferred_location") or "").strip()
         default_places = [legacy_location.split(",", 1)[0].strip()] if legacy_location else []
-    selected_place_values = st.multiselect(
-        "Search one or more places",
-        options=list(place_options()),
-        default=default_places,
-        max_selections=10,
-        accept_new_options=True,
-        format_func=lambda value: display_place(get_place(value)),
-        key="discovery_search_places",
-        placeholder="Type a city, region, or country (for example München, Bavaria, or Germany)",
-        help="Searches use local city names and supported translations. New text entries are matched literally. Names are sent only when you start a public search.",
+    if "discovery_place_values" not in st.session_state:
+        st.session_state["discovery_place_values"] = [str(item) for item in default_places if str(item).strip()]
+    selected_places = resolve_selected_places(st.session_state["discovery_place_values"])
+
+    # 1. Countries: they only narrow the place suggestions; searching a whole country means adding it as a place.
+    saved_countries = settings.get("search_countries")
+    if not isinstance(saved_countries, list):
+        saved_countries = sorted({str(place.get("country_code") or "").upper() for place in selected_places if place.get("country_code")})
+    search_countries = st.multiselect(
+        "I am looking for a job in the following countries only",
+        options=list(country_by_code),
+        default=[code for code in saved_countries if code in country_by_code],
+        format_func=lambda code: place_label(country_by_code[code]),
+        key="discovery_search_countries",
+        filter_mode="contains",
+        placeholder="Choose one or more countries, e.g. Germany, Austria, France",
+        help="Limits the place suggestions below to these countries. To search a whole country, also add it as a place.",
     )
-    selected_places = resolve_selected_places([str(item) for item in selected_place_values])
-    location_filter = "; ".join(display_place(place) for place in selected_places)
+
+    # 2. Places: type-ahead limited to the chosen countries, with translated names in the labels.
     radius_by_id = dict(settings.get("place_radii_km", {})) if isinstance(settings.get("place_radii_km"), dict) else {}
-    current_radius_by_id = {}
-    city_places = [place for place in selected_places if place.get("kind") == "city"]
-    if city_places:
-        radius_cols = st.columns(min(3, len(city_places)))
-        for index, place in enumerate(city_places):
-            place_id = str(place["id"])
-            try:
-                value = max(0, min(200, int(radius_by_id.get(place_id, 0) or 0)))
-            except (TypeError, ValueError):
-                value = 0
-            current_radius_by_id[place_id] = radius_cols[index % len(radius_cols)].number_input(
-                f"Radius around {place.get('name')}", 0, 200, value, step=5,
-                key=_stable_widget_key("discovery_radius", place_id),
-                help="0 km matches the city name. A larger radius also matches recognized nearby cities.",
-            )
-    if region != previous_scope:
-        settings["preferred_scope"] = region
+    place_values = list(st.session_state["discovery_place_values"])
+    if search_countries:
+        add_round = int(st.session_state.get("discovery_add_place_round", 0))
+        already = {str(place.get("id") or "") for place in selected_places}
+        new_place = st.selectbox(
+            "Add a place",
+            options=[value for value in place_options_for_countries(tuple(sorted(search_countries))) if value not in already],
+            index=None,
+            format_func=lambda value: place_label(get_place(value)),
+            # "contains" keeps our order (countries, regions, then bigger cities); the default fuzzy
+            # filter re-sorts by its own score and pushed Bavaria or Munich below small towns.
+            filter_mode="contains",
+            placeholder="Type a city, region or country, e.g. München, Bayern, Wien",
+            key=f"discovery_add_place_{add_round}",
+            disabled=len(selected_places) >= 10,
+            help="Names in other languages are listed in brackets. Cities above 15,000 inhabitants, regions and countries; for a smaller town, choose a nearby city and set a radius. Up to 10 places.",
+        )
+        if new_place:
+            st.session_state["discovery_place_values"] = place_values + [str(new_place)]
+            st.session_state["discovery_add_place_round"] = add_round + 1
+            st.rerun()
+    else:
+        st.info("Choose at least one country to add places.")
+
+    # Selected places as chips: click one to change its radius or remove it.
+    current_radius_by_id: dict[str, int] = {}
+    if selected_places:
+        chips = st.container(horizontal=True)
+        for place in selected_places:
+            place_id = str(place.get("id") or "")
+            radius_key = _stable_widget_key("discovery_radius", place_id)
+            if place.get("kind") == "city":
+                try:
+                    saved_radius = max(0, min(200, int(radius_by_id.get(place_id, 0) or 0)))
+                except (TypeError, ValueError):
+                    saved_radius = 0
+                current_radius_by_id[place_id] = int(st.session_state.get(radius_key, saved_radius))
+            with chips.popover(chip_label(place, current_radius_by_id.get(place_id, 0)), width="content"):
+                st.caption(place_label(place))
+                if place.get("kind") == "city":
+                    st.number_input(
+                        "Radius (km)", 0, 200, current_radius_by_id[place_id], step=5, key=radius_key,
+                        help="0 km matches the city name. A larger radius also matches recognised nearby towns.",
+                    )
+                if st.button("Remove", key=_stable_widget_key("discovery_remove_place", place_id)):
+                    st.session_state["discovery_place_values"] = [
+                        value for value in place_values
+                        if str(get_place(value).get("id") or "") != place_id
+                    ]
+                    st.rerun()
+
+    # 3. Work mode (replaces "Location scope": the place itself says whether it is a city, region or country).
+    work_modes = {
+        "onsite": "On-site or hybrid in my places",
+        "onsite_remote": "Also remote jobs in my countries",
+        "remote_anywhere": "Remote only, from anywhere",
+    }
+    legacy_mode = {"region_remote": "onsite_remote", "worldwide_remote": "remote_anywhere"}.get(previous_scope, "onsite")
+    saved_mode = str(settings.get("work_mode") or legacy_mode)
+    work_mode = st.radio(
+        "Work mode",
+        list(work_modes),
+        index=list(work_modes).index(saved_mode) if saved_mode in work_modes else 0,
+        format_func=work_modes.get,
+        horizontal=True,
+        key="discovery_work_mode",
+    )
+    region = "worldwide_remote" if work_mode == "remote_anywhere" else "local"
+    if work_mode == "remote_anywhere":
+        selected_places = []  # "from anywhere" is not limited to the chosen places
+    remote_places = [country_by_code[code] for code in search_countries if code in country_by_code] if work_mode == "onsite_remote" else []
+    location_filter = "; ".join(display_place(place) for place in selected_places)
+
     place_values_to_save = [
         str(place.get("id")) if str(place.get("kind")) != "custom" else str(place.get("name"))
-        for place in selected_places
+        for place in resolve_selected_places(st.session_state["discovery_place_values"])
     ]
-    if settings.get("selected_search_places") != place_values_to_save or settings.get("preferred_scope") != region or current_radius_by_id != {
-        key: value for key, value in radius_by_id.items() if key in current_radius_by_id
-    }:
-        settings["selected_search_places"] = place_values_to_save
-        settings["preferred_location"] = str(selected_places[0].get("name") or "") if selected_places else ""
-        settings["preferred_scope"] = region
-        settings["place_radii_km"] = {**radius_by_id, **current_radius_by_id}
+    wanted_settings = {
+        "selected_search_places": place_values_to_save,
+        "search_countries": list(search_countries),
+        "work_mode": work_mode,
+        "preferred_scope": region,
+        "place_radii_km": {**radius_by_id, **current_radius_by_id},
+    }
+    if any(settings.get(key) != value for key, value in wanted_settings.items()):
+        settings.update(wanted_settings)
+        first_place = resolve_selected_places(place_values_to_save[:1])
+        settings["preferred_location"] = str(first_place[0].get("name") or "") if first_place else ""
         _save_local_settings(settings)
-    needs_location = region in {"local", "country"}
+
+    needs_location = region == "local"
     if needs_location and not selected_places:
-        st.warning("Choose at least one city, region, or country for this location scope.")
-    elif selected_places:
-        active_place_labels = []
-        for place in selected_places:
-            place_label = display_place(place)
-            radius = int(current_radius_by_id.get(str(place.get("id") or ""), 0) or 0)
-            active_place_labels.append(place_label + (f" +{radius} km" if radius else ""))
-        st.caption("Searching: " + " · ".join(active_place_labels))
+        st.warning("Add at least one city, region or country.")
+    elif selected_places or work_mode == "remote_anywhere":
+        summary = [chip_label(place, current_radius_by_id.get(str(place.get("id") or ""), 0)) for place in selected_places]
+        if remote_places:
+            summary.append("remote jobs in " + ", ".join(str(place.get("name")) for place in remote_places))
+        if work_mode == "remote_anywhere":
+            summary = ["remote jobs open to applicants anywhere"]
+        st.caption("Searching: " + " · ".join(summary))
     snapshot_col, refresh_col = st.columns([4, 1], vertical_alignment="center")
     with snapshot_col:
         if rx_snapshot.get("fetched_at"):
@@ -4558,7 +4632,7 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
     if scan_col.button("Run Python scan", type="primary", disabled=not selected_terms or not chosen_sources or (needs_location and not selected_places), width="stretch"):
         st.session_state["python_scan_results"] = _run_python_scan(
             selected_terms, region, chosen_sources, selected_boards, selected_feeds, location_filter,
-            selected_places=selected_places, radius_by_id=current_radius_by_id,
+            selected_places=selected_places, radius_by_id=current_radius_by_id, remote_places=remote_places,
         )
         st.session_state["python_scan_query"] = ", ".join(selected_terms[:12])
         _log_event(
