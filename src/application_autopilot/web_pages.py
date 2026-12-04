@@ -23,6 +23,7 @@ from application_autopilot.application_profile import load_application_profile
 from application_autopilot.ats_check import ats_report, extract_pdf_text
 from application_autopilot.db import connect, database_path
 from application_autopilot.fit_ranking import DEFAULT_WEIGHTS, DIMENSION_LABELS, load_ranking_preferences, rank_job, save_ranking_preferences
+from application_autopilot.search_preferences import default_excluded_job_types
 from application_autopilot.followups import draft_message, followup_queue, load_followup_log, record_followup
 from application_autopilot.html_report import build_html_report, funnel_counts, job_channels, report_metrics
 from application_autopilot.interview_prep import STAGES, build_prep_pack, likely_questions, load_story_bank, question_story_map, save_story_bank
@@ -747,11 +748,27 @@ def _render_rank_detail(ctx, job: dict, result: dict) -> None:
 
 
 def _ranking_preferences_editor(preferences: dict) -> None:
-    st.caption("Stored privately in ranking_preferences.json. Deal-breakers veto a role when the phrase appears anywhere in the title, location or description.")
+    st.caption("Stored privately in ranking_preferences.json. Deal-breakers match the posting; job-type exclusions match the title only and are also used by Discover jobs.")
     columns = st.columns(3)
     deal_breakers = columns[0].text_area("Deal-breakers (one per line)", "\n".join(preferences["deal_breakers"]), height=150, placeholder="on-call\nsecurity clearance\nunpaid", key="rank_pref_dealbreakers")
     target_titles = columns[1].text_area("Target titles (one per line)", "\n".join(preferences["target_titles"]), height=150, placeholder="Product Manager\nOperations Lead\nCustomer Success Manager", key="rank_pref_titles")
     avoid = columns[2].text_area("Seniority words to avoid in titles", "\n".join(preferences["avoid_seniority_terms"]), height=150, key="rank_pref_avoid")
+    exclusion_options = list(dict.fromkeys([*default_excluded_job_types(), *preferences.get("excluded_job_types", [])]))
+    excluded_job_types = st.multiselect(
+        "Job types to exclude (matched in the title only)",
+        options=exclusion_options,
+        default=preferences.get("excluded_job_types", []),
+        accept_new_options=True,
+        key="rank_pref_excluded_job_types",
+        help="These roles are hidden in Discover jobs and vetoed in Rank & triage. Add your own terms or clear the selection to disable exclusions.",
+    )
+    target_seniority = st.selectbox(
+        "Target seniority",
+        ["Any", "Early career", "Mid-level", "Senior+"],
+        index=["Any", "Early career", "Mid-level", "Senior+"].index(preferences.get("target_seniority", "Any")),
+        key="rank_pref_target_seniority",
+        help="Changes how entry-level and senior title wording affects the score.",
+    )
     st.markdown("**Dimension weights** (normalised to 100)")
     weight_columns = st.columns(4)
     weights = {}
@@ -768,6 +785,8 @@ def _ranking_preferences_editor(preferences: dict) -> None:
             "deal_breakers": split(deal_breakers),
             "target_titles": split(target_titles),
             "avoid_seniority_terms": split(avoid),
+            "target_seniority": target_seniority,
+            "excluded_job_types": [str(item).strip() for item in excluded_job_types if str(item).strip()],
             "weights": weights,
             "follow_up_days": int(follow_up_days),
             "max_follow_ups": int(max_follow_ups),

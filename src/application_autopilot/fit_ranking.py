@@ -15,6 +15,7 @@ import re
 from datetime import date, datetime, timedelta
 
 from application_autopilot.private_store import load_json, save_json
+from application_autopilot.search_preferences import default_excluded_job_types, excluded_title_hits
 from application_autopilot.sources import html_to_text
 
 PREFERENCES_FILE = "ranking_preferences.json"
@@ -43,6 +44,8 @@ DEFAULT_PREFERENCES = {
         "senior", "sr.", "lead", "head of", "principal", "staff", "director", "manager",
         "teamleiter", "teamlead", "leitung", "leiter", "vp",
     ],
+    "target_seniority": "Any",
+    "excluded_job_types": list(default_excluded_job_types()),
     "target_titles": [],
     "follow_up_days": 10,
     "max_follow_ups": 2,
@@ -93,8 +96,10 @@ def load_ranking_preferences(directory=None) -> dict:
             except (TypeError, ValueError):
                 pass
     merged["weights"] = weights
-    for key in ("deal_breakers", "avoid_seniority_terms", "target_titles"):
+    for key in ("deal_breakers", "avoid_seniority_terms", "target_titles", "excluded_job_types"):
         merged[key] = [str(item).strip() for item in merged.get(key, []) if str(item).strip()]
+    if merged.get("target_seniority") not in {"Any", "Early career", "Mid-level", "Senior+"}:
+        merged["target_seniority"] = "Any"
     for key in ("follow_up_days", "max_follow_ups", "stale_after_days"):
         try:
             merged[key] = max(1, int(merged[key]))
@@ -353,7 +358,32 @@ def rank_job(job: dict, match_result: dict, evidence: dict, preferences: dict | 
 
     # Seniority
     seniority_hits = [term for term in preferences.get("avoid_seniority_terms", []) if _phrase_in(term, lowered_title)]
-    if any(_phrase_in(term, lowered_title) for term in ("junior", "werkstudent", "entry", "graduate", "trainee", "associate")):
+    early_career_hits = [term for term in ("junior", "werkstudent", "entry", "graduate", "trainee", "associate") if _phrase_in(term, lowered_title)]
+    target_seniority = preferences.get("target_seniority", "Any")
+    if target_seniority == "Early career":
+        if early_career_hits:
+            seniority_ratio, seniority_note = 1.0, "Title matches early-career target"
+        elif seniority_hits:
+            seniority_ratio, seniority_note = 0.2, "Title suggests a more senior role"
+        else:
+            seniority_ratio, seniority_note = 0.8, "No seniority conflict found"
+    elif target_seniority == "Mid-level":
+        if early_career_hits:
+            seniority_ratio, seniority_note = 0.2, "Title suggests an early-career role"
+        elif seniority_hits:
+            seniority_ratio, seniority_note = 0.2, "Title suggests a more senior role"
+        else:
+            years = required_experience_years(lowered_full)
+            seniority_ratio, seniority_note = (0.65, f"Asks for {max(years)}+ years") if years and max(years) >= 6 else (0.9, "No seniority conflict found")
+    elif target_seniority == "Senior+":
+        if seniority_hits:
+            seniority_ratio, seniority_note = 1.0, "Title matches senior target"
+        elif early_career_hits:
+            seniority_ratio, seniority_note = 0.0, "Title suggests an early-career role"
+        else:
+            years = required_experience_years(lowered_full)
+            seniority_ratio, seniority_note = (0.75, f"Asks for {max(years)}+ years") if years and max(years) >= 6 else (0.55, "No senior-level wording found")
+    elif early_career_hits:
         seniority_ratio, seniority_note = 1.0, "Junior / entry wording"
     elif seniority_hits:
         seniority_ratio, seniority_note = 0.0, "Title says " + ", ".join(seniority_hits[:2])
@@ -402,6 +432,10 @@ def rank_job(job: dict, match_result: dict, evidence: dict, preferences: dict | 
         expired = True
         flags.append(f"Possibly expired · first seen {age} days ago")
     dimensions["publication_freshness"] = {"ratio": freshness, "note": freshness_note}
+
+    # Title-only exclusions for student, internship, and temporary training roles.
+    for phrase in excluded_title_hits(title, preferences.get("excluded_job_types", [])):
+        vetoes.append(f"Excluded job type in title: “{phrase}”")
 
     # Deal-breakers
     for phrase in preferences.get("deal_breakers", []):

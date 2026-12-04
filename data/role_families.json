@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "families": [
+    {
+      "id": "gis-geodata",
+      "name": "GIS / geodata",
+      "description": "Geospatial analysis, GIS engineering, and location data roles.",
+      "languages": {
+        "en": [
+          "GIS Analyst",
+          "GIS Specialist",
+          "GIS Engineer",
+          "GIS Developer",
+          "GIS Software Developer",
+          "Geospatial Analyst",
+          "Geospatial Data Engineer",
+          "Geospatial Engineer",
+          "Geodata Analyst",
+          "Spatial Data Scientist",
+          "Remote Sensing Analyst"
+        ],
+        "de": [
+          "GIS-Analyst",
+          "Geodatenanalyst",
+          "GIS-Sachbearbeiter",
+          "GIS-Spezialist",
+          "GIS-Entwickler",
+          "GIS-Softwareentwickler",
+          "Geoinformatiker",
+          "Geomatiker",
+          "Geodatenmanager"
+        ],
+        "fr": [
+          "Géomaticien",
+          "Chargé d'études SIG",
+          "Analyste SIG",
+          "Développeur SIG",
+          "Ingénieur SIG"
+        ]
+      }
+    }
+  ]
+}

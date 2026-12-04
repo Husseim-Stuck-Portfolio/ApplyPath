@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import re
-import shutil
+import sys
+import platform
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
@@ -61,6 +62,51 @@ def playwright_available() -> bool:
     except ImportError:
         return False
     return True
+
+
+def browser_support_status() -> dict[str, str | bool]:
+    """Describe whether the local Playwright and browser combination can launch."""
+    if not playwright_available():
+        return {
+            "available": False,
+            "label": "Browser support is not installed",
+            "detail": "From the ApplyPath folder, run `./install.sh`, then restart the dashboard.",
+        }
+    try:
+        from application_autopilot.autopilot_chrome import chrome_executable
+
+        if chrome_executable():
+            return {
+                "available": True,
+                "label": "Google Chrome detected",
+                "detail": "ApplyPath can use Google Chrome with its separate local browser profile.",
+            }
+    except Exception:
+        pass
+    try:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            bundled_browser = Path(playwright.chromium.executable_path)
+            if bundled_browser.is_file():
+                return {
+                    "available": True,
+                    "label": "Playwright Chromium ready",
+                    "detail": "The bundled browser is installed and ready.",
+                }
+    except Exception:
+        pass
+    if sys.platform == "darwin" and platform.mac_ver()[0].startswith("13."):
+        return {
+            "available": False,
+            "label": "Browser-assisted applications unavailable on macOS 13",
+            "detail": "Playwright no longer provides a compatible bundled Chromium for macOS 13. Install Google Chrome or upgrade macOS, then restart ApplyPath. Job search, tracking, and document preparation still work.",
+        }
+    return {
+        "available": False,
+        "label": "No supported browser found",
+        "detail": "Run `./install.sh` again, or install Google Chrome, then restart ApplyPath.",
+    }
 
 
 def _safe_user_data_directory(path: Path) -> None:
@@ -139,7 +185,7 @@ class ApplicationBrowserSession:
             from playwright.sync_api import sync_playwright
         except ImportError:
             raise BrowserApplyError(
-                "Browser support is not installed. From the project folder run `pip install -e '.[browser]'` and `playwright install chromium`."
+                "Browser support is not installed. From the ApplyPath folder run `./install.sh`, then restart the dashboard."
             ) from None
 
         start_url = str(self.job.get("application_url") or self.job.get("url") or "")  # your direct company link wins
@@ -201,9 +247,10 @@ class ApplicationBrowserSession:
             except PlaywrightError:
                 self._playwright.stop()
                 self._playwright = None
+                status = browser_support_status()
                 raise BrowserApplyError(
-                    "Could not open Chrome or the Playwright browser. If the Autopilot Chrome window is open, quit it first; "
-                    "otherwise run `playwright install chromium` and try again."
+                    f"{status['label']}. {status['detail']} "
+                    "If the ApplyPath Chrome window is already open, quit it first and try again."
                 ) from launch_error
         pages = list(self._context.pages)
         self.page = pages[0] if pages else self._context.new_page()
@@ -984,6 +1031,5 @@ ApplicationBrowserSession.handle_obstacles = handle_obstacles
 
 
 def default_browser_available() -> str:
-    if shutil.which("google-chrome") or shutil.which("chrome"):
-        return "Chrome"
-    return "Playwright Chromium"
+    status = browser_support_status()
+    return "Google Chrome" if status["label"] == "Google Chrome detected" else str(status["label"])

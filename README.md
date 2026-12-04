@@ -9,6 +9,8 @@ AI starts disabled so you can use the local features without configuring an AI a
 ## What it does
 
 - Search supported public job sources and import employer posting links you choose.
+- Search several cities, regions, or countries together using an offline multilingual place index, with optional city radii.
+- Add editable, multilingual role-title families and hide unwanted job types by their title.
 - Keep a local job inventory with ranking, shortlist, pipeline, and follow-up views.
 - Prepare and review application drafts using facts you supplied.
 - Assist with form filling in a visible browser session.
@@ -29,7 +31,9 @@ Windows PowerShell:
 
     .\install.ps1
 
-Both installers have a check-only mode: ./install.sh --check or .\install.ps1 -Check. Setup creates a project-local virtual environment and `.playwright-browsers` folder, downloads the package dependencies and Playwright Chromium, and does not configure external accounts or request credentials. Those downloads use ordinary package and browser-distribution requests; they do not include your CV or job-search profile. The environment and browser files are ignored by Git. After setup, ApplyPath has no analytics or telemetry and does not automatically upload profile data. Searches, AI requests, employer pages/submissions, and configured integrations send the information needed for those actions when you invoke them. See NETWORK_BEHAVIOR.md. Use a project-managed Python environment or an OS-managed package installer. If Python is missing, install it from python.org or your OS package manager and rerun setup.
+Both installers have a check-only mode: `./install.sh --check` or `.\install.ps1 -Check`. Setup creates a project-local virtual environment and `.playwright-browsers` folder, downloads the package dependencies and Playwright Chromium, and does not configure external accounts or request credentials. On macOS 13, Playwright may not provide a compatible Chromium build; ApplyPath can use Google Chrome if it is installed, and the dashboard reports when browser-assisted applications are unavailable. These downloads use ordinary package and browser-distribution requests; they do not include your CV or job-search profile. The environment and browser files are ignored by Git. After setup, ApplyPath has no analytics or telemetry and does not automatically upload profile data. Searches, AI requests, employer pages/submissions, and configured integrations send the information needed for those actions when you invoke them. See NETWORK_BEHAVIOR.md. Use a project-managed Python environment or an OS-managed package installer. If Python is missing, install it from python.org or your OS package manager and rerun setup.
+
+The bundled place index is `data/places.json`. It is derived from GeoNames under CC BY 4.0; see THIRD_PARTY_NOTICES.md. To refresh it, run `python tools/build_gazetteer.py`. The builder downloads the GeoNames city, region, country, and alternate-name files; the app uses the generated index locally and does not call GeoNames during searches.
 
 ## Run
 

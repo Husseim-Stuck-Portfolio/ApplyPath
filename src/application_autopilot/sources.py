@@ -703,13 +703,23 @@ def _arbeitnow_region_matches(job: dict, region: str, location_filter: str = "")
     description = html_to_text(str(job.get("description") or ""))
     combined = f"{location}\n{description}"
     is_remote = bool(job.get("remote"))
-    location_filter = " ".join(str(location_filter or "").split()).casefold()
+    location_filters = [
+        " ".join(item.split()).casefold()
+        for item in str(location_filter or "").split(";")
+        if " ".join(item.split())
+    ]
     if region in {"local", "country"}:
-        if not location_filter:
+        if not location_filters:
             return False
-        return location_filter in location.casefold() or (is_remote and location_filter in combined.casefold())
+        return any(
+            item in location.casefold() or (is_remote and item in combined.casefold())
+            for item in location_filters
+        )
     if region == "region_remote":
-        return is_remote and (not location_filter or location_filter in combined.casefold())
+        return is_remote and (
+            not location_filters
+            or any(item in combined.casefold() for item in location_filters)
+        )
     if region == "worldwide_remote":
         return is_remote
     raise SourceError(f"Unknown search region '{region}'. Choose: {', '.join(HIRINGCAFE_SEARCH_SCOPES)}.")

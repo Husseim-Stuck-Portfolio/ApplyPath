@@ -32,7 +32,7 @@ from application_autopilot.connections import CredentialStoreError, forget_provi
 from application_autopilot.candidate_skills import load_skill_overrides, save_skill_overrides
 from application_autopilot.candidate_profile_edits import apply_candidate_profile_edits, load_candidate_profile_edits, save_candidate_profile_edits
 from application_autopilot.profile_import import import_resume_json
-from application_autopilot.browser_apply import playwright_available
+from application_autopilot.browser_apply import browser_support_status
 from application_autopilot.cloud_sync import CloudSyncError, check_cloud_status, sync_local_jobs
 from application_autopilot.config import load_local_environment
 from application_autopilot.db import (
@@ -56,6 +56,9 @@ from application_autopilot.db import (
     set_integration_sync,
 )
 from application_autopilot.matching import load_candidate_evidence, match_job
+from application_autopilot.fit_ranking import load_ranking_preferences, save_ranking_preferences
+from application_autopilot.location_search import display_place, get_place, matches_selected_places, place_aliases, place_options, selected_places as resolve_selected_places
+from application_autopilot.search_preferences import default_excluded_job_types, excluded_title_hits, family_terms, load_role_families
 from application_autopilot.skill_intelligence import SKILL_ALIASES, SKILL_GROUPS, analyze_skill_demand
 from application_autopilot.language_detection import detect_job_language
 from application_autopilot.translation import TranslationError, translate_application_answer, translate_application_answers_batch
@@ -412,6 +415,14 @@ def _load_local_settings() -> dict:
     value["disabled_keywords"] = [str(item).strip() for item in value.get("disabled_keywords", []) if str(item).strip()] if isinstance(value.get("disabled_keywords", []), list) else []
     value["company_boards"] = [item for item in value.get("company_boards", []) if isinstance(item, dict)] if isinstance(value.get("company_boards", []), list) else []
     value["feed_sources"] = [item for item in value.get("feed_sources", []) if isinstance(item, dict)] if isinstance(value.get("feed_sources", []), list) else []
+    value["selected_role_families"] = [str(item) for item in value.get("selected_role_families", []) if str(item).strip()] if isinstance(value.get("selected_role_families", []), list) else []
+    for key in ("selected_search_phrases", "selected_search_skills", "selected_search_sources", "selected_search_places"):
+        if key in value and not isinstance(value[key], list):
+            value[key] = []
+        if isinstance(value.get(key), list):
+            value[key] = [str(item).strip() for item in value[key] if str(item).strip()]
+    if not isinstance(value.get("place_radii_km", {}), dict):
+        value["place_radii_km"] = {}
     return value
 
 
@@ -483,6 +494,7 @@ def _search_keywords() -> list[str]:
     configured = [*SEARCH_CONFIG.get("keywords", []), *SEARCH_CONFIG.get("skill_keywords", [])]
     ordered = [item for item in configured if str(item).strip().casefold() not in disabled]
     ordered.extend(settings.get("custom_keywords", []))
+    ordered.extend(family_terms(settings.get("selected_role_families", [])))
     return list(dict.fromkeys(str(item).strip() for item in ordered if str(item).strip()))
 
 
@@ -642,7 +654,15 @@ def _save_search_records(records: list[dict], query: str, region: str, target_st
         connection.close()
 
 
-def _record_matches_search(record: dict, keyword: str, region: str, location_filter: str = "") -> bool:
+def _record_matches_search(
+    record: dict,
+    keyword: str,
+    region: str,
+    location_filter: str = "",
+    *,
+    selected_places: list[dict] | None = None,
+    radius_by_id: dict[str, int] | None = None,
+) -> bool:
     title = str(record.get("title") or "")
     location = str(record.get("location") or "")
     description = str(record.get("description_text") or "")
@@ -657,15 +677,22 @@ def _record_matches_search(record: dict, keyword: str, region: str, location_fil
     is_remote = any(token in posting_text for token in remote_terms) and not any(token in posting_text for token in remote_exclusions)
     location_filter = " ".join(str(location_filter or "").split()).casefold()
     if region in {"local", "country"}:
+        if selected_places:
+            return matches_selected_places(record, selected_places, radius_by_id=radius_by_id, include_description=is_remote)
         return bool(location_filter) and (
             location_filter in location_text or (is_remote and location_filter in posting_text)
         )
     if region == "region_remote":
-        return is_remote and (not location_filter or location_filter in posting_text)
+        if not is_remote:
+            return False
+        if selected_places:
+            return matches_selected_places(record, selected_places, radius_by_id=radius_by_id, include_description=True)
+        return not location_filter or location_filter in posting_text
     if region == "worldwide_remote":
         global_terms = ("worldwide", "world-wide", "global remote", "anywhere", "work from anywhere", "remote anywhere")
         anywhere_terms = ("work from anywhere", "remote anywhere", "remote from anywhere", "anywhere in the world")
-        return any(term in posting_text for term in global_terms) and (is_remote or any(term in posting_text for term in anywhere_terms))
+        global_remote = any(term in posting_text for term in global_terms) and (is_remote or any(term in posting_text for term in anywhere_terms))
+        return global_remote and (not selected_places or matches_selected_places(record, selected_places, radius_by_id=radius_by_id, include_description=True))
     return True
 
 
@@ -2209,6 +2236,23 @@ def _sources_settings_tab() -> None:
         _save_local_settings(settings)
         st.success("Saved locally. A public job search sends this location only when you start that search.")
         st.rerun()
+    with st.expander("Job types to exclude", expanded=False):
+        ranking_preferences = load_ranking_preferences()
+        exclusion_options = list(dict.fromkeys([*default_excluded_job_types(), *ranking_preferences.get("excluded_job_types", [])]))
+        with st.form("job_type_exclusion_form"):
+            excluded_job_types = st.multiselect(
+                "Hide these job types by title",
+                options=exclusion_options,
+                default=ranking_preferences.get("excluded_job_types", []),
+                accept_new_options=True,
+                help="These terms are checked in the job title only. Discover jobs hides matches (you can reveal them); Rank & triage marks them vetoed.",
+            )
+            save_exclusions = st.form_submit_button("Save job-type exclusions")
+        if save_exclusions:
+            ranking_preferences["excluded_job_types"] = [str(item).strip() for item in excluded_job_types if str(item).strip()]
+            save_ranking_preferences(ranking_preferences)
+            st.success("Job-type exclusions saved locally.")
+            st.rerun()
     with st.container(border=True):
         st.markdown("### Add a search keyword")
         with st.form("add_custom_keyword_form", clear_on_submit=True):
@@ -4139,6 +4183,20 @@ def _merge_scan_record(results: dict[str, dict], candidate: dict, terms: list[st
         existing["autopilot_sources"].append(new_source)
 
 
+def _location_query_variants(places: list[dict], fallback: str = "") -> list[str]:
+    if not places:
+        return [fallback] if fallback else [""]
+    variants: list[str] = []
+    seen: set[str] = set()
+    for place in places:
+        for alias in place_aliases(place)[:4]:
+            key = alias.casefold()
+            if len(alias.strip()) >= 3 and key not in seen:
+                seen.add(key)
+                variants.append(alias)
+    return variants or [fallback]
+
+
 def _run_python_scan(
     search_terms: list[str],
     region: str,
@@ -4146,13 +4204,26 @@ def _run_python_scan(
     selected_boards: list[dict],
     selected_feeds: list[dict],
     location_filter: str = "",
+    *,
+    selected_places: list[dict] | None = None,
+    radius_by_id: dict[str, int] | None = None,
 ) -> list[dict]:
     merged: dict[str, dict] = {}
     failures: list[str] = []
+    selected_places = selected_places or []
+    radius_by_id = radius_by_id or {}
+    location_query = "; ".join(_location_query_variants(selected_places, location_filter))
+    source_region = "region_remote" if selected_places and region == "worldwide_remote" else region
     if "Arbeitnow public API" in selected_sources:
         for term in search_terms:
             try:
-                for item in arbeitnow_search_jobs(term, region=region, limit=25, location=location_filter):
+                for item in arbeitnow_search_jobs(term, region=source_region, limit=25, location=location_query):
+                    preview = _preview_job({**item, "source": "arbeitnow"})
+                    if not _record_matches_search(
+                        preview, term, region, location_filter,
+                        selected_places=selected_places, radius_by_id=radius_by_id,
+                    ):
+                        continue
                     item["source"] = "arbeitnow"
                     item["source_key"] = str(item.get("slug") or "")
                     item["matched_search_terms"] = [term]
@@ -4166,7 +4237,10 @@ def _run_python_scan(
             fetch = BOARD_PROVIDERS.get(provider, greenhouse_jobs)
             records = fetch(slug, company=str(board.get("company") or slug))
             for record in records:
-                matched = [term for term in search_terms if _record_matches_search(record, term, region, location_filter)]
+                matched = [term for term in search_terms if _record_matches_search(
+                    record, term, region, location_filter,
+                    selected_places=selected_places, radius_by_id=radius_by_id,
+                )]
                 if matched:
                     record["matched_search_terms"] = matched
                     _merge_scan_record(merged, record, matched)
@@ -4176,7 +4250,10 @@ def _run_python_scan(
         try:
             feed_records = public_job_feed(str(feed.get("url") or ""), str(feed.get("name") or "Public job feed"))
             for record in feed_records:
-                matches = [term for term in search_terms if _record_matches_search(record, term, region, location_filter)]
+                matches = [term for term in search_terms if _record_matches_search(
+                    record, term, region, location_filter,
+                    selected_places=selected_places, radius_by_id=radius_by_id,
+                )]
                 if matches:
                     record["matched_search_terms"] = matches
                     _merge_scan_record(merged, record, matches)
@@ -4185,9 +4262,13 @@ def _run_python_scan(
     if "HiringCafe read-only search" in selected_sources:
         for term in search_terms[:5]:
             try:
-                for item in hiringcafe_search_jobs(term, limit=15, region=region, location=location_filter):
+                hiringcafe_location = "; ".join(display_place(place) for place in selected_places) or location_filter
+                for item in hiringcafe_search_jobs(term, limit=15, region=source_region, location=hiringcafe_location):
                     preview = _preview_job({**item, "source": "hiringcafe"})
-                    if _record_matches_search(preview, term, region, location_filter):
+                    if _record_matches_search(
+                        preview, term, region, location_filter,
+                        selected_places=selected_places, radius_by_id=radius_by_id,
+                    ):
                         item["source"] = "hiringcafe"
                         item["source_key"] = str(item.get("id") or "")
                         item["matched_search_terms"] = [term]
@@ -4200,7 +4281,10 @@ def _run_python_scan(
             try:
                 for item in englishjobs_search_jobs(term, region=region, limit=30):
                     preview = _preview_job(item)
-                    if _record_matches_search(preview, term, region, location_filter):
+                    if _record_matches_search(
+                        preview, term, region, location_filter,
+                        selected_places=selected_places, radius_by_id=radius_by_id,
+                    ):
                         item["matched_search_terms"] = [term]
                         _merge_scan_record(merged, item, [term])
             except (SourceError, ValueError) as exc:
@@ -4219,8 +4303,44 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
         unsafe_allow_html=True,
     )
     st.caption("A public search sends the selected phrases and location to the source you choose. Searches run only when you start them.")
-    terms = _search_keywords()
     settings = _load_local_settings()
+    families = load_role_families()
+    if families:
+        family_by_id = {str(item["id"]): item for item in families}
+        previous_families = [item for item in settings.get("selected_role_families", []) if item in family_by_id]
+        with st.expander("Add role title families", expanded=False):
+            selected_families = st.multiselect(
+                "Role families to include",
+                options=list(family_by_id),
+                default=previous_families,
+                format_func=lambda family_id: str(family_by_id[family_id].get("name") or family_id),
+                key="discovery_role_families",
+                help="Families add role phrases in several languages. Edit data/role_families.json to contribute another family.",
+            )
+            for family_id in selected_families:
+                family = family_by_id[family_id]
+                st.caption(f"{family.get('name')}: " + ", ".join(family.get("terms", [])))
+        if selected_families != previous_families:
+            old_terms = set(family_terms(previous_families))
+            new_terms = set(family_terms(selected_families))
+            saved_terms = settings.get("selected_search_phrases")
+            if not isinstance(saved_terms, list):
+                saved_terms = _search_keywords()
+            selected_terms_casefold = {str(item).casefold() for item in saved_terms}
+            selected_terms_casefold.update(item.casefold() for item in new_terms - old_terms)
+            base_terms = {item.casefold() for item in [*_built_in_search_keywords(), *settings.get("custom_keywords", [])]}
+            retained_family_terms = {item.casefold() for item in new_terms}
+            for removed in old_terms - new_terms:
+                if removed.casefold() not in base_terms and removed.casefold() not in retained_family_terms:
+                    selected_terms_casefold.discard(removed.casefold())
+            settings["selected_role_families"] = list(selected_families)
+            settings["selected_search_phrases"] = [
+                item for item in dict.fromkeys([*_search_keywords(), *family_terms(selected_families)])
+                if item.casefold() in selected_terms_casefold
+            ]
+            _save_local_settings(settings)
+            st.rerun()
+    terms = _search_keywords()
     evidence = load_candidate_evidence(PROJECT_ROOT)
     skill_learning = _load_skill_learning()
     candidate_skill_terms = list(evidence.get("skills") or []) if evidence.get("available") else []
@@ -4234,18 +4354,70 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
     ))
     boards = settings.get("company_boards", [])
     scope_labels = {str(item["label"]): str(item["id"]) for item in SEARCH_CONFIG.get("scopes", [])}
-    scope_label = st.radio("Location scope", list(scope_labels), horizontal=True, key="discovery_scope")
+    previous_scope = str(settings.get("preferred_scope") or "local")
+    scope_labels_list = list(scope_labels)
+    default_scope_label = next((label for label, scope_id in scope_labels.items() if scope_id == previous_scope), scope_labels_list[0])
+    if "discovery_scope" not in st.session_state:
+        st.session_state["discovery_scope"] = default_scope_label
+    scope_label = st.radio("Location scope", scope_labels_list, horizontal=True, key="discovery_scope")
     region = scope_labels[scope_label]
-    location_filter = st.text_input(
-        "City, region, or country",
-        value=str(settings.get("preferred_location") or ""),
-        placeholder="e.g. Toronto, Canada",
-        key="discovery_location_filter",
-        help="Used only for the searches you start. It is sent to the public source you choose.",
+    default_places = settings.get("selected_search_places")
+    if not isinstance(default_places, list):
+        legacy_location = str(settings.get("preferred_location") or "").strip()
+        default_places = [legacy_location.split(",", 1)[0].strip()] if legacy_location else []
+    selected_place_values = st.multiselect(
+        "Search one or more places",
+        options=list(place_options()),
+        default=default_places,
+        max_selections=10,
+        accept_new_options=True,
+        format_func=lambda value: display_place(get_place(value)),
+        key="discovery_search_places",
+        placeholder="Type a city, region, or country (for example München, Bavaria, or Germany)",
+        help="Searches use local city names and supported translations. New text entries are matched literally. Names are sent only when you start a public search.",
     )
+    selected_places = resolve_selected_places([str(item) for item in selected_place_values])
+    location_filter = "; ".join(display_place(place) for place in selected_places)
+    radius_by_id = dict(settings.get("place_radii_km", {})) if isinstance(settings.get("place_radii_km"), dict) else {}
+    current_radius_by_id = {}
+    city_places = [place for place in selected_places if place.get("kind") == "city"]
+    if city_places:
+        radius_cols = st.columns(min(3, len(city_places)))
+        for index, place in enumerate(city_places):
+            place_id = str(place["id"])
+            try:
+                value = max(0, min(200, int(radius_by_id.get(place_id, 0) or 0)))
+            except (TypeError, ValueError):
+                value = 0
+            current_radius_by_id[place_id] = radius_cols[index % len(radius_cols)].number_input(
+                f"Radius around {place.get('name')}", 0, 200, value, step=5,
+                key=_stable_widget_key("discovery_radius", place_id),
+                help="0 km matches the city name. A larger radius also matches recognized nearby cities.",
+            )
+    if region != previous_scope:
+        settings["preferred_scope"] = region
+    place_values_to_save = [
+        str(place.get("id")) if str(place.get("kind")) != "custom" else str(place.get("name"))
+        for place in selected_places
+    ]
+    if settings.get("selected_search_places") != place_values_to_save or settings.get("preferred_scope") != region or current_radius_by_id != {
+        key: value for key, value in radius_by_id.items() if key in current_radius_by_id
+    }:
+        settings["selected_search_places"] = place_values_to_save
+        settings["preferred_location"] = str(selected_places[0].get("name") or "") if selected_places else ""
+        settings["preferred_scope"] = region
+        settings["place_radii_km"] = {**radius_by_id, **current_radius_by_id}
+        _save_local_settings(settings)
     needs_location = region in {"local", "country"}
-    if needs_location and not location_filter.strip():
-        st.warning("Enter a city or country for this location scope before starting a search.")
+    if needs_location and not selected_places:
+        st.warning("Choose at least one city, region, or country for this location scope.")
+    elif selected_places:
+        active_place_labels = []
+        for place in selected_places:
+            place_label = display_place(place)
+            radius = int(current_radius_by_id.get(str(place.get("id") or ""), 0) or 0)
+            active_place_labels.append(place_label + (f" +{radius} km" if radius else ""))
+        st.caption("Searching: " + " · ".join(active_place_labels))
     snapshot_col, refresh_col = st.columns([4, 1], vertical_alignment="center")
     with snapshot_col:
         if rx_snapshot.get("fetched_at"):
@@ -4261,8 +4433,10 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
         st.rerun()
 
     term_keys = [_stable_widget_key("scan_term", term.casefold()) for term in terms]
-    for key in term_keys:
-        st.session_state.setdefault(key, True)
+    saved_search_phrases = settings.get("selected_search_phrases")
+    saved_phrase_set = {str(item).casefold() for item in saved_search_phrases} if isinstance(saved_search_phrases, list) else None
+    for key, term in zip(term_keys, terms):
+        st.session_state.setdefault(key, saved_phrase_set is None or term.casefold() in saved_phrase_set)
     with st.expander(f"Choose search phrases · {len(terms)} configured", expanded=False):
         select_all_col, clear_all_col = st.columns(2)
         if select_all_col.button("Select all phrases", key="scan_select_all_terms"):
@@ -4275,13 +4449,18 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
         for index, term in enumerate(terms):
             term_columns[index % 3].checkbox(term, key=term_keys[index])
     selected_terms = [term for index, term in enumerate(terms) if st.session_state.get(term_keys[index], True)]
+    if settings.get("selected_search_phrases") != selected_terms:
+        settings["selected_search_phrases"] = selected_terms
+        _save_local_settings(settings)
 
     if candidate_skill_terms:
         with st.expander(f"Search by skills and software from your CV · {len(candidate_skill_terms)} available", expanded=False):
             st.caption("These are skill phrases found in your selected master CV, plus skills you added to the learning watchlist. Select the tools or skills to search for in job descriptions.")
             skill_term_keys = [_stable_widget_key("scan_profile_skill", term.casefold()) for term in candidate_skill_terms]
-            for key in skill_term_keys:
-                st.session_state.setdefault(key, False)
+            saved_skills = settings.get("selected_search_skills")
+            saved_skill_set = {str(item).casefold() for item in saved_skills} if isinstance(saved_skills, list) else set()
+            for key, term in zip(skill_term_keys, candidate_skill_terms):
+                st.session_state.setdefault(key, term.casefold() in saved_skill_set)
             skill_all_col, skill_clear_col = st.columns(2)
             if skill_all_col.button("Select all CV skills", key="scan_select_all_cv_skills"):
                 for key in skill_term_keys:
@@ -4292,10 +4471,11 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
             skill_columns = st.columns(3)
             for index, term in enumerate(candidate_skill_terms):
                 skill_columns[index % 3].checkbox(term, key=skill_term_keys[index])
-            selected_terms.extend(
-                term for index, term in enumerate(candidate_skill_terms)
-                if st.session_state.get(skill_term_keys[index], False)
-            )
+            selected_skills = [term for index, term in enumerate(candidate_skill_terms) if st.session_state.get(skill_term_keys[index], False)]
+            selected_terms.extend(selected_skills)
+            if settings.get("selected_search_skills") != selected_skills:
+                settings["selected_search_skills"] = selected_skills
+                _save_local_settings(settings)
     selected_terms = list(dict.fromkeys(term for term in selected_terms if term.strip()))
 
     scope_query = {
@@ -4318,11 +4498,19 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
     feeds = settings.get("feed_sources", [])
     source_cols = st.columns(5)
     chosen_sources: set[str] = set()
-    st.session_state.setdefault("scan_source_arbeitnow", True)
-    st.session_state.setdefault("scan_source_boards", bool(boards))
-    st.session_state.setdefault("scan_source_feeds", False)
-    st.session_state.setdefault("scan_source_hiringcafe", False)
-    st.session_state.setdefault("scan_source_englishjobs", False)
+    source_key_defaults = {
+        "scan_source_arbeitnow": True,
+        "scan_source_boards": bool(boards),
+        "scan_source_feeds": False,
+        "scan_source_hiringcafe": False,
+        "scan_source_englishjobs": False,
+    }
+    saved_sources = settings.get("selected_search_sources")
+    if isinstance(saved_sources, list):
+        saved_sources = {str(item) for item in saved_sources}
+        source_key_defaults = {key: key in saved_sources for key in source_key_defaults}
+    for key, default in source_key_defaults.items():
+        st.session_state.setdefault(key, default)
     if source_cols[0].checkbox("Arbeitnow public API", key="scan_source_arbeitnow"):
         chosen_sources.add("Arbeitnow public API")
     if source_cols[1].checkbox("Saved company boards", key="scan_source_boards", disabled=not boards):
@@ -4333,6 +4521,12 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
         chosen_sources.add("HiringCafe read-only search")
     if source_cols[4].checkbox("EnglishJobs.de (market-specific)", key="scan_source_englishjobs"):
         chosen_sources.add("EnglishJobs.de public search")
+    selected_source_keys = [key for key in source_key_defaults if bool(st.session_state.get(key))]
+    if settings.get("selected_search_sources") != selected_source_keys:
+        settings["selected_search_sources"] = selected_source_keys
+        _save_local_settings(settings)
+    if chosen_sources:
+        st.caption("Sources: " + " · ".join(sorted(chosen_sources)))
     if boards and "Saved company boards" in chosen_sources:
         board_cols = st.columns(min(4, len(boards)))
         selected_boards = []
@@ -4361,8 +4555,11 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
         st.caption("EnglishJobs.de covers Germany only; remote-tag results are Germany listings, not a full Europe/worldwide search. Its automatic filtering can be noisy, so review the employer page. It reads up to 12 selected phrases per scan (30 cards per phrase); click-through links open in your browser and are not fetched by ApplyPath.")
 
     scan_col, scan_help = st.columns([1, 3], vertical_alignment="center")
-    if scan_col.button("Run Python scan", type="primary", disabled=not selected_terms or not chosen_sources or (needs_location and not location_filter.strip()), width="stretch"):
-        st.session_state["python_scan_results"] = _run_python_scan(selected_terms, region, chosen_sources, selected_boards, selected_feeds, location_filter)
+    if scan_col.button("Run Python scan", type="primary", disabled=not selected_terms or not chosen_sources or (needs_location and not selected_places), width="stretch"):
+        st.session_state["python_scan_results"] = _run_python_scan(
+            selected_terms, region, chosen_sources, selected_boards, selected_feeds, location_filter,
+            selected_places=selected_places, radius_by_id=current_radius_by_id,
+        )
         st.session_state["python_scan_query"] = ", ".join(selected_terms[:12])
         _log_event(
             "Python job scan",
@@ -4381,6 +4578,24 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
         with st.expander(f"{len(failures)} source warning(s)"):
             for failure in failures:
                 st.warning(failure)
+    excluded_terms = load_ranking_preferences().get("excluded_job_types", [])
+    excluded_results = [item for item in results if excluded_title_hits(str(item.get("title") or ""), excluded_terms)]
+    if excluded_results:
+        excluded_counts = list(dict.fromkeys(
+            phrase for item in excluded_results
+            for phrase in excluded_title_hits(str(item.get("title") or ""), excluded_terms)
+        ))
+        show_excluded = st.checkbox(
+            f"Show {len(excluded_results)} roles matching excluded job types",
+            value=False,
+            key="discovery_show_excluded_job_types",
+            help="Excluded roles are normally hidden in Discover jobs and are marked vetoed in Rank & triage.",
+        )
+        if show_excluded:
+            st.info("Showing roles with excluded title terms: " + ", ".join(excluded_counts))
+        else:
+            st.info(f"{len(excluded_results)} role(s) hidden by title exclusions: " + ", ".join(excluded_counts))
+            results = [item for item in results if item not in excluded_results]
     if results:
         st.markdown(f"### {len(results)} unique job posting(s)")
         st.caption("Duplicates are merged by posting URL, while their search phrases and source boards are retained.")
@@ -5114,10 +5329,15 @@ def _application_desk_tab(jobs: list[dict]) -> None:
             st.markdown("**Reactive Resume**")
             st.caption("Choose the resume and optional motivation letter by ID from its inventory.")
             web_pages.command_block(SimpleNamespace(project_root=PROJECT_ROOT), "application-autopilot rx resumes\napplication-autopilot rx letters", key="desk_rx_inventory", interactive=False, title="Reactive Resume documents", compact=True)
+    browser_status = browser_support_status()
     with browser:
         with st.container(border=True):
             st.markdown("#### 3 · Employer form")
-            st.success("Browser helper ready" if playwright_available() else "Install browser support")
+            if browser_status["available"]:
+                st.success(str(browser_status["label"]))
+            else:
+                st.warning(str(browser_status["label"]))
+            st.caption(str(browser_status["detail"]))
             st.caption("A visible browser opens. Sign-in, unusual questions and legal answers stay under your control; a clear Apply button is shown for your confirmation.")
     with tracker:
         with st.container(border=True):
@@ -5128,10 +5348,10 @@ def _application_desk_tab(jobs: list[dict]) -> None:
     with st.expander("Contact details for application forms · review, edit or add", expanded=not profile_ready):
         web_pages.contact_details_editor(data_dir)
 
-    with st.expander("Set up the one-time pieces", expanded=not profile_ready or not playwright_available()):
+    with st.expander("Set up the one-time pieces", expanded=not profile_ready or not browser_status["available"]):
         st.markdown(
             "1. Add your name, email and any contact links you want reused under **Contact details for application forms** above (or run `applypath apply profile setup` in Terminal).\n"
-            "2. Install browser support with `pip install -e '.[browser]'`, then `playwright install chromium`.\n"
+            "2. From the ApplyPath folder, run `./install.sh` once to install browser support. If the browser status above says macOS 13 has no supported browser, install Google Chrome or update macOS, then restart ApplyPath.\n"
             "3. Run `application-autopilot rx resumes` and `application-autopilot rx letters`. Copy the ID of the exact documents you want to send.\n"
             "4. Select one job card below. Use the command shown for that job. The command asks for confirmation before it syncs that posting, prepares documents or opens the employer page."
         )
@@ -5454,21 +5674,13 @@ def _workflow_guide_tab() -> None:
             "Terminal is only needed to start the local dashboard, do the one-time browser/contact setup, optionally sign in to Claude Code, and run the exact command shown for one application."
         )
         st.markdown("**To start the dashboard on this Mac:** open Terminal and run these lines:")
-        st.code(
-            f'cd "{PROJECT_ROOT}"\nsource .venv/bin/activate\nstreamlit run src/application_autopilot/web.py --server.address=127.0.0.1',
-            language="bash",
-        )
+        st.code(f'cd "{PROJECT_ROOT}"\n./run.sh', language="bash")
         st.caption("Leave that Terminal window open while using the dashboard. Open the local address it prints (usually http://localhost:8501). Press Control+C in that same window when you want to stop the dashboard.")
         with st.expander("Only if this computer has not been set up for the browser flow yet"):
-            web_pages.command_block(
-                SimpleNamespace(project_root=PROJECT_ROOT),
-                'cd "' + str(PROJECT_ROOT) + '"\nsource .venv/bin/activate\npip install -e ".[browser]"\nplaywright install chromium',
-                key="guide_browser_setup",
-                interactive=False,
-                title="Browser support setup",
-            )
+            st.markdown("If browser-assisted applications are unavailable or the dashboard asks you to refresh browser support, rerun the installer:")
+            st.code(f'cd "{PROJECT_ROOT}"\n./install.sh', language="bash")
             web_pages.command_block(SimpleNamespace(project_root=PROJECT_ROOT), "applypath apply profile setup", key="guide_profile_setup", interactive=True, title="Contact profile setup")
-            st.caption("Run browser installation once. The private contact setup is needed before an application and can be edited locally. The dashboard shows the exact job-specific application command; do not invent a job ID or copy another job’s command.")
+            st.caption("On macOS 13, if Playwright cannot install Chromium, ApplyPath can use Google Chrome when it is installed. Otherwise the dashboard will explain that browser-assisted applications are unavailable. The private contact setup is needed before an application and can be edited locally. Use only the exact job-specific command shown in the dashboard.")
 
     st.markdown("### The complete path")
     steps = [
