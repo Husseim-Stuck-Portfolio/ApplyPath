@@ -41,7 +41,8 @@ def chromium_available() -> bool:
 
 class TempDir(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        # Windows can't delete files a closing Chrome still holds: don't fail the test over the cleanup.
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.dir = Path(self.tmp.name)
         os.environ["APPLICATION_AUTOPILOT_DATA_DIR"] = self.tmp.name
 

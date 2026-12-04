@@ -195,14 +195,19 @@ class CommandRunnerTests(TempDir):
                 command_runner.command_lines(bad)
 
     def test_background(self):
-        bin_dir = self.dir / "bin"
-        bin_dir.mkdir()
-        script = bin_dir / "application-autopilot"
-        script.write_text("#!/bin/sh\necho hello $1\n")
-        script.chmod(0o755)
-        venv = self.dir / ".venv" / "bin"
-        venv.mkdir(parents=True)
-        (venv / "activate").write_text(f'export PATH="{bin_dir}:$PATH"\n')
+        if sys.platform == "win32":  # the Python runner puts .venv\Scripts first on PATH
+            scripts = self.dir / ".venv" / "Scripts"
+            scripts.mkdir(parents=True)
+            (scripts / "application-autopilot.cmd").write_text("@echo hello %1\r\n")
+        else:
+            bin_dir = self.dir / "bin"
+            bin_dir.mkdir()
+            script = bin_dir / "application-autopilot"
+            script.write_text("#!/bin/sh\necho hello $1\n")
+            script.chmod(0o755)
+            venv = self.dir / ".venv" / "bin"
+            venv.mkdir(parents=True)
+            (venv / "activate").write_text(f'export PATH="{bin_dir}:$PATH"\n')
         command_runner.run_in_background("application-autopilot world", project_root=self.dir, data_dir=self.dir, label="hello")
         for _ in range(50):
             tasks = command_runner.background_tasks(self.dir)
@@ -211,6 +216,25 @@ class CommandRunnerTests(TempDir):
             time.sleep(0.1)
         self.assertEqual(tasks[0]["state"], "done")
         self.assertIn("hello world", command_runner.tail(tasks[0]["log"]))
+
+    def test_python_runner_used_on_windows(self):
+        # Runs the Windows runner here too, so macOS/Linux CI checks it as well.
+        import subprocess
+
+        bin_dir = self.dir / ".venv" / "bin"
+        bin_dir.mkdir(parents=True)
+        tool = bin_dir / "application-autopilot"
+        tool.write_text("#!/bin/sh\necho hello $1\n")
+        tool.chmod(0o755)
+        if sys.platform == "win32":
+            (bin_dir / "application-autopilot.cmd").write_text("@echo hello %1\r\n")
+        exit_path = self.dir / "runner.exit"
+        finished = subprocess.run(command_runner._python_runner_args(["application-autopilot world"], self.dir, exit_path),
+                                  capture_output=True, text=True, timeout=60)
+        self.assertEqual(finished.returncode, 0, finished.stdout + finished.stderr)
+        self.assertIn("$ application-autopilot world", finished.stdout)
+        self.assertIn("hello world", finished.stdout)
+        self.assertEqual(exit_path.read_text(), "0")
 
 
 class RenderTests(unittest.TestCase):

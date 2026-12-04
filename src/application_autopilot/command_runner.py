@@ -120,6 +120,29 @@ def _save_tasks(data_dir: Path, tasks: list[dict]) -> None:
     os.replace(temp, path)
 
 
+# Windows has no /bin/bash: the same steps as the bash script, in Python. Lines were already checked
+# by command_lines (allowed commands, no shell operators), so running each one through the shell is safe.
+_PYTHON_RUNNER = """
+import json, os, subprocess, sys
+lines, root, exit_path = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
+env = dict(os.environ)
+scripts = [os.path.join(root, ".venv", "Scripts"), os.path.join(root, ".venv", "bin"), os.path.dirname(sys.executable)]
+env["PATH"] = os.pathsep.join([path for path in scripts if os.path.isdir(path)] + [env.get("PATH", "")])
+status = 0
+for line in lines:
+    print("$ " + line, flush=True)
+    code = subprocess.run(line, shell=True, cwd=root, env=env, stdin=subprocess.DEVNULL).returncode
+    status = code or status
+with open(exit_path, "w") as handle:
+    handle.write(str(status))
+sys.exit(status)
+"""
+
+
+def _python_runner_args(lines: list[str], project_root: Path, exit_path: Path) -> list[str]:
+    return [sys.executable, "-c", _PYTHON_RUNNER, json.dumps(lines), str(project_root), str(exit_path)]
+
+
 def run_in_background(command: str, *, project_root: Path, data_dir: Path, label: str = "") -> dict:
     """Start a non-interactive command detached from the dashboard; output goes to a private log."""
     lines = command_lines(command)
@@ -137,8 +160,12 @@ def run_in_background(command: str, *, project_root: Path, data_dir: Path, label
         "exit $status",
     ])
     with open(log_path, "w", encoding="utf-8") as log:
-        process = subprocess.Popen(["/bin/bash", "-c", script], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                   start_new_session=True, close_fds=True)
+        if sys.platform == "win32":
+            process = subprocess.Popen(_python_runner_args(lines, Path(project_root), exit_path), stdin=subprocess.DEVNULL, stdout=log,
+                                       stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP, close_fds=True)
+        else:
+            process = subprocess.Popen(["/bin/bash", "-c", script], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                       start_new_session=True, close_fds=True)
     log_path.chmod(0o600)
     task = {"id": task_id, "label": label or lines[0][:60], "command": "\n".join(lines), "pid": process.pid,
             "started": time.time(), "log": str(log_path), "exit_file": str(exit_path)}
