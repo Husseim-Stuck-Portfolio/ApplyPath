@@ -9,7 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -28,14 +28,14 @@ class ScriptTextTests(unittest.TestCase):
                 self_update.powershell_script(Path("C:/x"), tag, 1)
 
     def test_folder_names_with_spaces_and_quotes_are_quoted(self):
-        bash = self_update.bash_script(Path("/Users/a b/it's here"), "v0.2.0", 42)
+        bash = self_update.bash_script(PurePosixPath("/Users/a b/it's here"), "v0.2.0", 42)
         self.assertIn("ROOT='/Users/a b/it'\"'\"'s here'", bash)
-        powershell = self_update.powershell_script(Path("C:/Users/a b/it's here"), "v0.2.0", 42)
-        self.assertIn("$Root = 'C:/Users/a b/it''s here'", powershell)
+        powershell = self_update.powershell_script(PureWindowsPath("C:/Users/a b/it's here"), "v0.2.0", 42)
+        self.assertIn("$Root = 'C:\\Users\\a b\\it''s here'", powershell)
 
-    @unittest.skipUnless(shutil.which("bash"), "bash is not installed")
+    @unittest.skipIf(sys.platform == "win32" or not shutil.which("bash"), "the bash script is for macOS and Linux")
     def test_bash_script_syntax(self):
-        script = self_update.bash_script(Path("/tmp/a b"), "v0.2.0", 42)
+        script = self_update.bash_script(PurePosixPath("/tmp/a b"), "v0.2.0", 42)
         checked = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
         self.assertEqual(checked.returncode, 0, checked.stderr)
 
