@@ -200,3 +200,74 @@ def matches_selected_places(
                         return True
     return False
 
+
+
+def place_label(place: dict, *, max_alternates: int = 4) -> str:
+    """Display label with a few other names, so typing "Wien", "Bayern" or "München" finds the place.
+
+    Single-word names come first: they are the usual local or translated names
+    ("Deutschland", "Österreich"), while long ones are often formal variants.
+    """
+    base = display_place(place)
+    seen = {_normalise(str(place.get("name") or "")), _normalise(str(place.get("ascii_name") or ""))}
+    others: list[str] = []
+    for alias in place_aliases(place):
+        normalized = _normalise(alias)
+        if normalized and normalized not in seen:
+            seen.add(normalized)
+            others.append(alias)
+    others.sort(key=lambda alias: " " in alias)  # stable: keeps the gazetteer order within each group
+    others = others[:max_alternates]
+    head, separator, tail = base.partition(" — ")
+    if others:
+        head = f"{head} ({', '.join(others)})"
+    # A city and its region can share a name (Vienna, Berlin, Hamburg): say which one this is.
+    kind = str(place.get("kind") or "")
+    if kind in {"region", "country"}:
+        tail = f"{tail} · {kind}" if tail else kind
+        separator = " — "
+    return f"{head}{separator}{tail}"
+
+
+def chip_label(place: dict, radius_km: int = 0) -> str:
+    """Short label for a selected place: name, country code for cities and regions, radius for cities."""
+    name = str(place.get("name") or "").strip()
+    kind = str(place.get("kind") or "")
+    code = str(place.get("country_code") or "").upper()
+    label = f"{name} ({code})" if code and kind in {"city", "region"} else name
+    if kind == "city" and radius_km:
+        label += f" · +{int(radius_km)} km"
+    return label
+
+
+@lru_cache(maxsize=1)
+def country_places() -> tuple[dict, ...]:
+    """Countries in the gazetteer, sorted by name."""
+    countries = [place for place in load_places() if place.get("kind") == "country" and place.get("country_code")]
+    return tuple(sorted(countries, key=lambda place: _normalise(str(place.get("name") or ""))))
+
+
+def _importance(place: dict) -> int:
+    # The gazetteer has no population; the number of translated names is a good proxy for how well
+    # known a place is (Munich, Vienna and Cologne have many, small towns have few).
+    return len(place.get("aliases") or [])
+
+
+@lru_cache(maxsize=32)
+def place_options_for_countries(country_codes: tuple[str, ...]) -> tuple[str, ...]:
+    """Place IDs in the chosen countries only: countries, then regions, then cities by importance.
+
+    Keeping the list to the user's countries (a few thousand places instead of ~38,000) keeps the
+    type-ahead fast, and the order puts big cities before small towns with similar names.
+    """
+    wanted = {str(code).upper() for code in country_codes if str(code).strip()}
+    if not wanted:
+        return ()
+    places = [place for place in load_places() if str(place.get("country_code") or "").upper() in wanted]
+    order = {"country": 0, "region": 1, "city": 2}
+    places.sort(key=lambda place: (
+        order.get(str(place.get("kind") or ""), 3),
+        -_importance(place) if place.get("kind") == "city" else 0,
+        _normalise(str(place.get("name") or "")),
+    ))
+    return tuple(str(place["id"]) for place in places)
