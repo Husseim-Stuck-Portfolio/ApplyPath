@@ -3824,6 +3824,7 @@ def _render_job_card(job: dict, evidence: dict | None = None, *, namespace: str 
                                             applied_on.isoformat(),
                                             evidence_reference=evidence_ref,
                                             notes=application_note,
+                                            confirmed=user_confirmed,
                                         )
                                 except ValueError as exc:
                                     application_error = str(exc)

@@ -353,8 +353,9 @@ def record_application(
     *,
     evidence_reference: str = "",
     notes: str = "",
+    confirmed: bool = False,
 ) -> bool:
-    """Append a user-confirmed application event and update the current pipeline stage."""
+    """Record an application attempt. A reference or explicit confirmation verifies it."""
     applied_day = date.fromisoformat((applied_on or date.today().isoformat())[:10]).isoformat()
     application_date = date.fromisoformat(applied_day)
     if application_date > date.today():
@@ -385,7 +386,7 @@ def record_application(
     if not cursor.rowcount:
         return False
 
-    next_status = "submitted_verified" if reference else "submission_unknown"
+    next_status = "submitted_verified" if confirmed or reference else "submission_unknown"
     # Stamp the status on the application day: connect() backfills history from status_updated_at, and a backdated
     # application stamped "now" would get a second history row dated today (and look freshly applied).
     connection.execute(
