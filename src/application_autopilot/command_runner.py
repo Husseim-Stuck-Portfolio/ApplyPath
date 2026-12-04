@@ -21,13 +21,14 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
 import time
 import uuid
 from datetime import datetime
 from pathlib import Path
+
+from application_autopilot import file_lock
 
 ALLOWED_PREFIXES = (
     "applypath ",
@@ -191,7 +192,7 @@ def stop_task(data_dir: Path, task_id: str) -> bool:
     for task in _load_tasks(Path(data_dir)):
         if task["id"] == task_id:
             try:
-                os.killpg(int(task["pid"]), signal.SIGTERM)
+                file_lock.terminate_process_group(int(task["pid"]))
                 return True
             except OSError:
                 return False

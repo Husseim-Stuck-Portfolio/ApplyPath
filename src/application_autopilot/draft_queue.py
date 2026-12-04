@@ -21,10 +21,8 @@ files on disk, so they also cover documents prepared by hand.
 from __future__ import annotations
 
 import argparse
-import fcntl
 import json
 import os
-import signal
 import subprocess
 import sys
 import tempfile
@@ -34,6 +32,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from application_autopilot import file_lock
 from application_autopilot.claude_usage import limit_details, record_call
 
 QUEUE_FILE = "draft_queue.json"
@@ -68,11 +67,11 @@ def _locked(directory=None):
     folder = _data_dir(directory)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with open(folder / LOCK_FILE, "a+") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+        file_lock.lock(handle)
         try:
             yield folder
         finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            file_lock.unlock(handle)
 
 
 def _read(folder: Path) -> dict:
@@ -339,7 +338,7 @@ def draft_one(item: dict, directory=None, timeout_seconds: int | None = None) ->
                 if _item_status(item["id"], directory) == "cancel_requested" or time.time() - started > timeout_seconds:
                     cancelled = _item_status(item["id"], directory) == "cancel_requested"
                     try:
-                        os.killpg(process.pid, signal.SIGTERM)
+                        file_lock.terminate_process_group(process.pid)
                     except OSError:
                         process.terminate()
                     process.wait(timeout=30)
@@ -379,7 +378,7 @@ def run_worker(directory=None, max_items: int | None = None) -> int:
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with open(folder / WORKER_LOCK_FILE, "a+") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            file_lock.lock(lock, blocking=False)
         except BlockingIOError:
             print("Another draft worker is already running.")
             return 0
