@@ -1,0 +1,179 @@
+"""The Update button's script, run for real against temporary Git repositories (no network, no real install)."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from application_autopilot import self_update, update  # noqa: E402
+
+GIT = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "init.defaultBranch=main"]
+
+
+class ScriptTextTests(unittest.TestCase):
+    def test_only_release_tags_are_written_into_a_script(self):
+        for tag in ("main", "v1.2", "v1.2.3; rm -rf ~", "$(whoami)"):
+            with self.assertRaises(self_update.UpdateError):
+                self_update.bash_script(Path("/tmp/x"), tag, 1)
+            with self.assertRaises(self_update.UpdateError):
+                self_update.powershell_script(Path("C:/x"), tag, 1)
+
+    def test_folder_names_with_spaces_and_quotes_are_quoted(self):
+        bash = self_update.bash_script(PurePosixPath("/Users/a b/it's here"), "v0.2.0", 42)
+        self.assertIn("ROOT='/Users/a b/it'\"'\"'s here'", bash)
+        powershell = self_update.powershell_script(PureWindowsPath("C:/Users/a b/it's here"), "v0.2.0", 42)
+        self.assertIn("$Root = 'C:\\Users\\a b\\it''s here'", powershell)
+
+    @unittest.skipIf(sys.platform == "win32" or not shutil.which("bash"), "the bash script is for macOS and Linux")
+    def test_bash_script_syntax(self):
+        script = self_update.bash_script(PurePosixPath("/tmp/a b"), "v0.2.0", 42)
+        checked = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+
+    def test_script_file_per_system(self):
+        with tempfile.TemporaryDirectory() as folder:
+            mac = self_update.write_script(Path(folder), Path(folder), "v0.2.0", 1, platform="darwin")
+            linux = self_update.write_script(Path(folder), Path(folder), "v0.2.0", 1, platform="linux")
+            windows = self_update.write_script(Path(folder), Path(folder), "v0.2.0", 1, platform="win32")
+            self.assertEqual([mac.name, linux.name, windows.name], ["update.command", "update.sh", "update.ps1"])
+            if sys.platform != "win32":
+                self.assertTrue(os.access(mac, os.X_OK))
+            self.assertTrue(windows.read_bytes().startswith(b"\xef\xbb\xbf"))  # UTF-8 BOM for Windows PowerShell
+
+    def test_no_terminal_on_linux_is_reported(self):
+        with mock.patch.object(self_update.shutil, "which", return_value=None):
+            with self.assertRaises(self_update.UpdateError):
+                self_update.open_in_terminal(Path("/tmp/update.sh"), platform="linux")
+
+    def test_manual_steps(self):
+        self.assertIn("git checkout v0.2.0", self_update.manual_steps("v0.2.0", platform="darwin"))
+        self.assertIn(".\\install.ps1 -Update", self_update.manual_steps("v0.2.0", platform="win32"))
+
+
+class CanUpdateTests(unittest.TestCase):
+    def test_fake_version_and_non_git_folders_cannot_update(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.dict(os.environ, {update.FAKE_VERSION_VARIABLE: "v0.0.1"}):
+                self.assertFalse(self_update.can_update(Path(folder))[0])
+            with mock.patch.dict(os.environ, {update.FAKE_VERSION_VARIABLE: ""}):
+                allowed, reason = self_update.can_update(Path(folder))
+                self.assertFalse(allowed)
+                self.assertIn("not installed with Git", reason)
+            with self.assertRaises(self_update.UpdateError):
+                with mock.patch.dict(os.environ, {update.FAKE_VERSION_VARIABLE: ""}):
+                    self_update.start(Path(folder), Path(folder), "v0.2.0", dashboard_pid=1)
+
+
+@unittest.skipUnless(shutil.which("git"), "git is not installed")
+class EndToEndTests(unittest.TestCase):
+    """A published repository with v0.1.0 and v0.2.0, a user's clone on v0.1.0, and a fake dashboard."""
+
+    WINDOWS = sys.platform == "win32"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.origin, self.clone, self.data = base / "origin.git", base / "user copy", base / "user copy" / ".application-autopilot"
+        work = base / "work"
+        self.git(base, "init", "-q", "--bare", str(self.origin))
+        self.git(base, "init", "-q", str(work))
+        self.release(work, "v0.1.0", install_fails=False)
+        self.git(work, "remote", "add", "origin", str(self.origin))
+        self.git(work, "push", "-q", "origin", "main", "--tags")
+        self.git(base, "clone", "-q", str(self.origin), str(self.clone))
+        self.git(self.clone, "-c", "advice.detachedHead=false", "checkout", "-q", "v0.1.0")
+        self.data.mkdir()
+        (self.data / "answers.json").write_text("my private answers")  # user data: ignored by Git, must survive
+        self.work = work
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def git(self, folder, *args):
+        subprocess.run([*GIT, *args], cwd=folder, check=True, capture_output=True)
+
+    def release(self, work, tag, *, install_fails):
+        (work / ".gitignore").write_text(".application-autopilot/\nlog.txt\n")
+        (work / "VERSION.txt").write_text(tag)
+        code = 1 if install_fails else 0
+        (work / "install.sh").write_text(f'#!/bin/bash\necho "install $1" >> log.txt\nexit {code}\n')
+        (work / "run.sh").write_text('#!/bin/bash\necho "started $(cat VERSION.txt)" >> log.txt\n')
+        (work / "install.ps1").write_text('param([switch]$Update)\nAdd-Content log.txt "install -Update"\n' + ('throw "install failed"\n' if install_fails else ""))
+        (work / "run.ps1").write_text('Add-Content log.txt ("started " + (Get-Content VERSION.txt -Raw).Trim())\n')
+        for name in ("install.sh", "run.sh"):
+            (work / name).chmod(0o755)
+        self.git(work, "add", ".")
+        self.git(work, "update-index", "--chmod=+x", "install.sh", "run.sh")
+        self.git(work, "commit", "-q", "-m", tag)
+        self.git(work, "tag", tag)
+
+    def publish(self, tag, *, install_fails=False):
+        self.release(self.work, tag, install_fails=install_fails)
+        self.git(self.work, "push", "-q", "origin", "main", "--tags")
+
+    def run_update(self, tag):
+        dashboard = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        threading.Thread(target=dashboard.wait, daemon=True).start()  # reap it as soon as it stops
+        try:
+            script = self_update.write_script(self.data, self.clone, tag, dashboard.pid)
+            command = (["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)] if self.WINDOWS
+                       else ["bash", str(script)])
+            environment = {**os.environ, "APPLYPATH_UPDATE_NO_PAUSE": "1", "APPLYPATH_UPDATE_DELAY": "0"}
+            finished = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                      timeout=120, env=environment, stdin=subprocess.DEVNULL)
+            dashboard.wait(timeout=10)  # the script stopped the dashboard
+            return finished
+        finally:
+            if dashboard.poll() is None:
+                dashboard.kill()
+
+    def version(self):
+        return (self.clone / "VERSION.txt").read_text()
+
+    def log(self):
+        path = self.clone / "log.txt"
+        return path.read_text() if path.exists() else ""
+
+    def test_update_switches_version_reinstalls_restarts_and_keeps_data(self):
+        self.publish("v0.2.0")
+        finished = self.run_update("v0.2.0")
+        self.assertEqual(finished.returncode, 0, finished.stdout + finished.stderr)
+        self.assertEqual(self.version(), "v0.2.0")
+        self.assertIn("install", self.log())
+        self.assertIn("started v0.2.0", self.log())
+        self.assertEqual((self.data / "answers.json").read_text(), "my private answers")
+
+    def test_failed_install_goes_back_to_the_previous_version(self):
+        self.publish("v0.2.0", install_fails=True)
+        finished = self.run_update("v0.2.0")
+        self.assertNotEqual(finished.returncode, 0)
+        self.assertIn("did not complete", finished.stdout)
+        self.assertEqual(self.version(), "v0.1.0")
+        self.assertNotIn("started", self.log())
+        self.assertEqual((self.data / "answers.json").read_text(), "my private answers")
+
+    def test_files_changed_by_hand_block_the_update(self):
+        self.publish("v0.2.0")
+        (self.clone / "VERSION.txt").write_text("edited by hand")
+        finished = self.run_update("v0.2.0")
+        self.assertNotEqual(finished.returncode, 0)
+        self.assertIn("changed by hand", finished.stdout)
+        self.assertEqual(self.version(), "edited by hand")
+
+    def test_unknown_tag_leaves_everything_as_it_was(self):
+        finished = self.run_update("v9.9.9")
+        self.assertNotEqual(finished.returncode, 0)
+        self.assertEqual(self.version(), "v0.1.0")
+
+
+if __name__ == "__main__":
+    unittest.main()
