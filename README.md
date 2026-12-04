@@ -47,6 +47,10 @@ Windows:
 
 The dashboard opens locally. For command-line help, activate the environment and run applypath --help. The original application-autopilot command remains as a compatibility alias.
 
+### New versions
+
+A copy installed from a release (its folder is on a release tag such as `v0.2.0`) can check GitHub once a day for a newer release. The dashboard asks once before turning this on; the request contains nothing about you. When a new version is out, a banner shows it with the notes of every release you missed. Change the setting or check now in **Sources & settings → Updates**. Development copies (on `main` or a branch) never check; update them with `git pull`.
+
 ## Accounts and what is optional
 
 You can run local job tracking, edit your profile and search terms, keep a private answer library, and prepare documents without creating any external account. ApplyPath has no app account or hosted profile service.
@@ -85,6 +89,8 @@ New users should upload a complete Reactive Resume JSON export and review their 
     python -m pytest -q tests
 
 On Windows PowerShell, activate with .venv\Scripts\Activate.ps1. Browser tests use included synthetic local pages; they do not submit applications to employers.
+
+To see the update banner from a development copy, start the dashboard with `APPLYPATH_FAKE_VERSION=v0.0.1` set; the setting and **Check now** then work as in an installed release.
 
 Run the public-data guard before opening a pull request:
 

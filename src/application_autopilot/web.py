@@ -81,6 +81,7 @@ from application_autopilot.sources import (
     scrape_job_posting_url,
 )
 from application_autopilot import ui_theme as ui
+from application_autopilot import update as app_update
 from application_autopilot import web_pages
 from application_autopilot.rxresume_applications import (
     RxResumeApplicationError,
@@ -5987,6 +5988,91 @@ def _sidebar(page: str, jobs: list[dict], hidden_duplicates: list[dict], counts:
         st.caption("Employer websites handle applications. Only records you select are synced.")
 
 
+
+# ------------------------------------------------------------------ updates
+def _installed_release() -> str | None:
+    """The release this copy runs, or None for a development copy (looked up once per session)."""
+    if "installed_release" not in st.session_state:
+        st.session_state["installed_release"] = app_update.installed_version(PROJECT_ROOT)
+    return st.session_state["installed_release"]
+
+
+def _update_banner() -> None:
+    """Top of every page: ask once whether to check for updates, then show a new release when there is one."""
+    installed = _installed_release()
+    if not installed:
+        return  # development copy: follows main with git pull
+    settings = _load_local_settings()
+    choice = settings.get("update_check")
+    if choice not in {"on", "off"}:
+        with st.container(border=True):
+            st.markdown("**Get new versions of ApplyPath?**")
+            st.caption(
+                "Once a day ApplyPath can ask GitHub whether a newer release is out. The request contains nothing about "
+                "you or your job search (GitHub sees your IP address, like any website you open). You can change this "
+                "later in Sources & settings."
+            )
+            answer = st.container(horizontal=True)
+            if answer.button("Yes, check once a day", type="primary", key="update_check_yes"):
+                settings["update_check"] = "on"
+                _save_local_settings(settings)
+                st.rerun()
+            if answer.button("No thanks", key="update_check_no"):
+                settings["update_check"] = "off"
+                _save_local_settings(settings)
+                st.rerun()
+        return
+    if choice != "on":
+        return
+    state = app_update.check(database_path().parent)
+    missed = app_update.missed_releases(installed, state["releases"])
+    if not missed or st.session_state.get("update_later") == missed[0]["tag"]:
+        return
+    with st.container(border=True):
+        st.markdown(f"**ApplyPath {missed[0]['tag']} is out** (you have {installed}).")
+        actions = st.container(horizontal=True)
+        with actions.popover("What's new"):
+            st.markdown(app_update.whats_new(missed))
+        if actions.button("Later", key="update_later_button"):
+            st.session_state["update_later"] = missed[0]["tag"]  # hidden until the next release or app restart
+            st.rerun()
+
+
+def _updates_settings_section() -> None:
+    st.markdown("### Updates")
+    installed = _installed_release()
+    if not installed:
+        st.caption(
+            "This is a development copy (its Git folder is not on a release tag), so it never checks for updates: "
+            "get the latest code with `git pull`. Installed releases can check GitHub once a day for a newer version."
+        )
+        return
+    settings = _load_local_settings()
+    enabled = st.toggle("Check GitHub for a new version once a day", value=settings.get("update_check") == "on",
+                        help="Asks GitHub's public API for the latest ApplyPath releases. Nothing about you is sent.")
+    if enabled != (settings.get("update_check") == "on"):
+        settings["update_check"] = "on" if enabled else "off"
+        _save_local_settings(settings)
+        st.rerun()
+    data_dir = database_path().parent
+    state = app_update.check(data_dir, force=True) if st.button("Check now") else app_update.cached(data_dir)
+    missed = app_update.missed_releases(installed, state["releases"])
+    if missed:
+        st.info(f"ApplyPath {missed[0]['tag']} is out (you have {installed}).")
+    elif state["checked_at"]:
+        st.caption(f"You have ApplyPath {installed}, the latest release.")
+    else:
+        st.caption(f"You have ApplyPath {installed}. Not checked yet.")
+    if state["checked_at"]:
+        st.caption("Last checked " + datetime.fromtimestamp(state["checked_at"]).strftime("%d.%m.%Y %H:%M") + ".")
+    if state["error"]:
+        st.caption(state["error"] + " The last known answer is kept.")
+    if state["releases"]:
+        latest = state["releases"][0]
+        with st.expander(f"What's new in ApplyPath {latest['tag']}"):
+            st.markdown(app_update.whats_new([latest]))
+
+
 def main() -> None:
     _clear_pending_application_form_state()
     _clear_pending_duplicate_selection()
@@ -6040,6 +6126,7 @@ def main() -> None:
     )
 
     web_pages.usage_header(ctx)
+    _update_banner()
 
     notice = st.session_state.pop("stage_move_notice", "")
     if notice:
@@ -6092,6 +6179,7 @@ def main() -> None:
     elif page == "Sources & settings":
         _sources_settings_tab()
         _source_adapter_cards()
+        _updates_settings_section()
     elif page == "Infrastructure":
         _infrastructure_tab(all_jobs)
 
