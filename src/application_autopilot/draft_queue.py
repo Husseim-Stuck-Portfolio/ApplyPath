@@ -231,11 +231,7 @@ def worker_running(directory=None) -> bool:
     pid = int(worker.get("pid") or 0)
     if not pid or time.time() - float(worker.get("heartbeat") or 0) > 120:
         return False
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return False
-    return True
+    return file_lock.process_alive(pid)
 
 
 def start_worker(directory=None) -> bool:

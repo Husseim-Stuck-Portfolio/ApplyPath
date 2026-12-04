@@ -67,8 +67,24 @@ class FileLockTests(unittest.TestCase):
             if process.poll() is None:
                 process.kill()
 
+    def test_process_alive_follows_a_child(self) -> None:
+        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        try:
+            self.assertTrue(file_lock.process_alive(process.pid))
+        finally:
+            process.kill()
+            process.wait(timeout=10)
+        self.assertFalse(file_lock.process_alive(process.pid))
+        self.assertFalse(file_lock.process_alive(0))
+
+    def test_no_signal_zero_checks_left(self) -> None:
+        # On Windows os.kill(pid, 0) sends Ctrl+C to the console and stops ApplyPath itself.
+        source = Path(__file__).resolve().parents[1] / "src" / "application_autopilot"
+        offenders = [path.name for path in source.glob("*.py") if path.name != "file_lock.py" and "os.kill(" in path.read_text(encoding="utf-8")]
+        self.assertEqual(offenders, [])
+
     def test_modules_that_used_fcntl_import_everywhere(self) -> None:
-        from application_autopilot import apply_session, command_runner, draft_queue, tracker_pull  # noqa: F401
+        from application_autopilot import apply_session, autopilot_chrome, command_runner, draft_queue, tracker_pull  # noqa: F401
 
 
 if __name__ == "__main__":

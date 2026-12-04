@@ -21,6 +21,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from application_autopilot import file_lock
+
 MAC_PATHS = (
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -87,10 +89,9 @@ def _profile_in_use(directory: Path) -> bool:
         return False
     try:
         pid = int(target.rsplit("-", 1)[-1])
-        os.kill(pid, 0)
-        return True
-    except (ValueError, OSError):
+    except ValueError:
         return False
+    return file_lock.process_alive(pid)
 
 
 def ensure_running(data_dir: str | Path, start_url: str = "", timeout: float = 25.0) -> str:

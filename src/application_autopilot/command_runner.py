@@ -149,19 +149,16 @@ def run_in_background(command: str, *, project_root: Path, data_dir: Path, label
 
 
 def _alive(pid: int) -> bool:
-    try:
-        finished, _ = os.waitpid(pid, os.WNOHANG)
-        if finished == pid:
+    if hasattr(os, "WNOHANG"):  # macOS/Linux: collect a finished child so it is not reported as running
+        try:
+            finished, _ = os.waitpid(pid, os.WNOHANG)
+            if finished == pid:
+                return False
+        except ChildProcessError:
+            pass
+        except OSError:
             return False
-    except ChildProcessError:
-        pass
-    except OSError:
-        return False
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return False
-    return True
+    return file_lock.process_alive(pid)
 
 
 def background_tasks(data_dir: Path, limit: int = 8) -> list[dict]:

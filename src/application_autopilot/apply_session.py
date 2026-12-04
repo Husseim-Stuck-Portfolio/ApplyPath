@@ -119,12 +119,8 @@ def read_session(directory=None) -> dict:
         return {}
     pid = int(state.get("pid") or 0)
     alive = False
-    if pid:
-        try:
-            os.kill(pid, 0)
-            alive = time.time() - float(state.get("heartbeat") or 0) < 90
-        except OSError:
-            alive = False
+    if pid and file_lock.process_alive(pid):
+        alive = time.time() - float(state.get("heartbeat") or 0) < 90
     state["alive"] = alive and state.get("status") not in {"finished", "stopped"}
     return state
 
