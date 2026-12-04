@@ -5,6 +5,7 @@ Notable project changes are recorded here. ApplyPath has not yet been published 
 ## Unreleased
 
 - Added an optional daily check for new ApplyPath releases: a banner shows the new version with the notes of every release missed. Asked once, off unless accepted, and never in development copies.
+- Added a one-click **Update** button: it switches the installed copy to the new release, reinstalls dependencies only when they changed, restarts ApplyPath and restores the previous version if anything fails. User data is not touched.
 - Made ApplyPath start and pass its tests on Windows (file locks, process checks, background commands, UTF-8 console output).
 
 - Prepared a public-facing ApplyPath project from the local job-search workspace.

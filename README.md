@@ -49,7 +49,7 @@ The dashboard opens locally. For command-line help, activate the environment and
 
 ### New versions
 
-A copy installed from a release (its folder is on a release tag such as `v0.2.0`) can check GitHub once a day for a newer release. The dashboard asks once before turning this on; the request contains nothing about you. When a new version is out, a banner shows it with the notes of every release you missed. Change the setting or check now in **Sources & settings → Updates**. Development copies (on `main` or a branch) never check; update them with `git pull`.
+A copy installed from a release (its folder is on a release tag such as `v0.2.0`) can check GitHub once a day for a newer release. The dashboard asks once before turning this on; the request contains nothing about you. When a new version is out, a banner shows it with the notes of every release you missed. **Update** opens a terminal window that stops the dashboard, switches the folder to the new release, reinstalls dependencies only if they changed, and starts ApplyPath again. Your data in `.application-autopilot` is not touched. If a step fails, the previous version is restored and the window shows why; files you changed by hand block the update instead of being overwritten. Change the setting or check now in **Sources & settings → Updates**. Development copies (on `main` or a branch) never check; update them with `git pull`.
 
 ## Accounts and what is optional
 
@@ -90,7 +90,7 @@ New users should upload a complete Reactive Resume JSON export and review their 
 
 On Windows PowerShell, activate with .venv\Scripts\Activate.ps1. Browser tests use included synthetic local pages; they do not submit applications to employers.
 
-To see the update banner from a development copy, start the dashboard with `APPLYPATH_FAKE_VERSION=v0.0.1` set; the setting and **Check now** then work as in an installed release.
+To see the update banner from a development copy, start the dashboard with `APPLYPATH_FAKE_VERSION=v0.0.1` set; the setting and **Check now** then work as in an installed release, while **Update** stays disabled so your working copy is never switched to a release.
 
 Run the public-data guard before opening a pull request:
 

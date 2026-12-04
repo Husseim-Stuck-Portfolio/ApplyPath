@@ -1,4 +1,4 @@
-param([switch]$Check)
+param([switch]$Check, [switch]$Update)  # -Update: run by the Update button after switching to a new release
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
@@ -28,8 +28,18 @@ if ($Check) {
 }
 if (-not (Test-Path ".venv\Scripts\python.exe")) { & $PythonCommand @PythonArgs -m venv .venv }
 $EnvPython = Join-Path $Root ".venv\Scripts\python.exe"
-& $EnvPython -m pip install --upgrade pip
-& $EnvPython -m pip install -e ".[browser]"
-$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $Root ".playwright-browsers"
-& $EnvPython -m playwright install chromium
+# Dependencies are reinstalled only when pyproject.toml changed since the last successful install.
+$Stamp = Join-Path $Root ".venv\.applypath-dependencies"
+$Fingerprint = (Get-FileHash -Algorithm SHA256 (Join-Path $Root "pyproject.toml")).Hash.ToLower()
+if ($Update -and (Test-Path $Stamp) -and ((Get-Content $Stamp -Raw).Trim() -eq $Fingerprint)) {
+    Write-Output "Dependencies unchanged."
+} else {
+    & $EnvPython -m pip install --upgrade pip
+    if ($LASTEXITCODE -ne 0) { throw "pip could not be updated." }
+    & $EnvPython -m pip install -e ".[browser]"
+    if ($LASTEXITCODE -ne 0) { throw "ApplyPath's dependencies could not be installed." }
+    $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $Root ".playwright-browsers"
+    & $EnvPython -m playwright install chromium
+    Set-Content -Path $Stamp -Value $Fingerprint
+}
 Write-Output "ApplyPath is installed. Start it with .\run.ps1"

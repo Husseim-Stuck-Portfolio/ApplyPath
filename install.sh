@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 CHECK_ONLY=0
-if [[ "${1:-}" == "--check" ]]; then CHECK_ONLY=1; fi
+UPDATE=0  # --update: run by the Update button after switching to a new release; asks no questions
+case "${1:-}" in
+  --check) CHECK_ONLY=1 ;;
+  --update) UPDATE=1 ;;
+esac
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 PYTHON_BIN=""
@@ -33,15 +37,24 @@ if [[ "$CHECK_ONLY" == "1" ]]; then
   exit 0
 fi
 if [[ ! -x .venv/bin/python ]]; then "$PYTHON_BIN" -m venv .venv; fi
-.venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install -e '.[browser]'
-# Browser automation is optional: if Chromium cannot be installed (for example on a macOS
-# version the current Playwright no longer supports), keep going so the dashboard still works.
-if ! PLAYWRIGHT_BROWSERS_PATH="$ROOT/.playwright-browsers" .venv/bin/python -m playwright install chromium; then
-  echo
-  echo "Warning: Playwright could not install its Chromium browser on this system."
-  echo "The dashboard works, but browser-assisted applications will not until this is resolved."
-  echo
+# Dependencies are reinstalled only when pyproject.toml changed since the last successful install,
+# so most updates take seconds. The fingerprint lives in .venv: a new environment installs everything.
+STAMP=".venv/.applypath-dependencies"
+FINGERPRINT="$(.venv/bin/python -c 'import hashlib; print(hashlib.sha256(open("pyproject.toml", "rb").read()).hexdigest())')"
+if [[ "$UPDATE" == "1" && -f "$STAMP" && "$(cat "$STAMP")" == "$FINGERPRINT" ]]; then
+  echo "Dependencies unchanged."
+else
+  .venv/bin/python -m pip install --upgrade pip
+  .venv/bin/python -m pip install -e '.[browser]'
+  # Browser automation is optional: if Chromium cannot be installed (for example on a macOS
+  # version the current Playwright no longer supports), keep going so the dashboard still works.
+  if ! PLAYWRIGHT_BROWSERS_PATH="$ROOT/.playwright-browsers" .venv/bin/python -m playwright install chromium; then
+    echo
+    echo "Warning: Playwright could not install its Chromium browser on this system."
+    echo "The dashboard works, but browser-assisted applications will not until this is resolved."
+    echo
+  fi
+  echo "$FINGERPRINT" > "$STAMP"
 fi
 
 # macOS: create a double-clickable launcher next to run.sh. It is generated here
@@ -59,7 +72,7 @@ LAUNCHER_EOF
   echo "ApplyPath is installed. Start it by double-clicking ApplyPath.command in this folder, or with ./run.sh"
 
   # Optional Desktop shortcut: only with the user's consent, and only when someone can answer.
-  if [[ -t 0 ]]; then
+  if [[ -t 0 && "$UPDATE" == "0" ]]; then
     if [[ -e "$HOME/Desktop/ApplyPath" ]]; then
       echo "A Desktop item named ApplyPath already exists; leaving it unchanged."
     else

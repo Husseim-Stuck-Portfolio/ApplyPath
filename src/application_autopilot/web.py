@@ -81,6 +81,7 @@ from application_autopilot.sources import (
     scrape_job_posting_url,
 )
 from application_autopilot import ui_theme as ui
+from application_autopilot import self_update
 from application_autopilot import update as app_update
 from application_autopilot import web_pages
 from application_autopilot.rxresume_applications import (
@@ -5997,6 +5998,30 @@ def _installed_release() -> str | None:
     return st.session_state["installed_release"]
 
 
+def _update_button(tag: str, key: str) -> None:
+    """Install `tag` in place: a terminal window opens, stops this page, updates and restarts ApplyPath."""
+    allowed, reason = self_update.can_update(PROJECT_ROOT)
+    if st.button(f"Update to {tag}", type="primary", key=key, disabled=not allowed, help=reason or None):
+        try:
+            self_update.start(PROJECT_ROOT, database_path().parent, tag)
+        except self_update.UpdateError as exc:
+            st.error(f"{exc} You can update by hand in a terminal, in the ApplyPath folder:")
+            st.code(self_update.manual_steps(tag), language=None)
+        else:
+            st.session_state["update_started"] = tag
+            st.rerun()
+
+
+def _update_started_notice() -> bool:
+    tag = st.session_state.get("update_started")
+    if tag:
+        st.success(
+            f"Updating to ApplyPath {tag} in the window that just opened. This page stops in a moment; "
+            "ApplyPath reopens in your browser when the update is done. Your data is not touched."
+        )
+    return bool(tag)
+
+
 def _update_banner() -> None:
     """Top of every page: ask once whether to check for updates, then show a new release when there is one."""
     installed = _installed_release()
@@ -6022,7 +6047,7 @@ def _update_banner() -> None:
                 _save_local_settings(settings)
                 st.rerun()
         return
-    if choice != "on":
+    if _update_started_notice() or choice != "on":
         return
     state = app_update.check(database_path().parent)
     missed = app_update.missed_releases(installed, state["releases"])
@@ -6031,6 +6056,8 @@ def _update_banner() -> None:
     with st.container(border=True):
         st.markdown(f"**ApplyPath {missed[0]['tag']} is out** (you have {installed}).")
         actions = st.container(horizontal=True)
+        with actions:
+            _update_button(missed[0]["tag"], "update_banner_button")
         with actions.popover("What's new"):
             st.markdown(app_update.whats_new(missed))
         if actions.button("Later", key="update_later_button"):
@@ -6057,8 +6084,11 @@ def _updates_settings_section() -> None:
     data_dir = database_path().parent
     state = app_update.check(data_dir, force=True) if st.button("Check now") else app_update.cached(data_dir)
     missed = app_update.missed_releases(installed, state["releases"])
+    if _update_started_notice():
+        return
     if missed:
         st.info(f"ApplyPath {missed[0]['tag']} is out (you have {installed}).")
+        _update_button(missed[0]["tag"], "update_settings_button")
     elif state["checked_at"]:
         st.caption(f"You have ApplyPath {installed}, the latest release.")
     else:
