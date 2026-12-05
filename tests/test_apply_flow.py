@@ -585,6 +585,32 @@ class QuickFillAndLinkTests(TempDir):
         apply_queue.save_link(7, "", self.dir)
         self.assertEqual(apply_queue.link_for(7, self.dir), "")
 
+    def test_manual_confirmation_without_reference(self):
+        from application_autopilot.db import connect, get_job, record_application, upsert_job
+        from application_autopilot.tracking import reset_uncertain
+
+        connection = connect(self.dir)
+        with connection:
+            job_id, _ = upsert_job(connection, {
+                "source": "manual", "source_key": "confirmed", "company": "Example Labs",
+                "title": "GIS Analyst", "url": "https://example.com/confirmed",
+            })
+            self.assertTrue(record_application(connection, job_id, confirmed=True, notes="Sent on the employer website."))
+        connection.close()
+
+        with self.assertRaisesRegex(ValueError, "Only an unconfirmed submission"):
+            reset_uncertain(job_id, data_dir=self.dir)
+
+        connection = connect(self.dir)
+        job, _ = get_job(connection, job_id)
+        self.assertEqual(job["status"], "submitted_verified")
+        self.assertEqual(job["submission_evidence"], "")
+        history = connection.execute(
+            "SELECT evidence_reference, notes FROM application_history WHERE job_id = ?", (job_id,),
+        ).fetchall()
+        self.assertEqual([tuple(row) for row in history], [("", "Sent on the employer website.")])
+        connection.close()
+
     def test_reset_uncertain(self):
         from application_autopilot.db import connect, get_job, record_application, upsert_job
         from application_autopilot.tracking import reset_uncertain
