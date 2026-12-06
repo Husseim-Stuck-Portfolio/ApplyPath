@@ -2,9 +2,7 @@
 
 Read-only by default. It never prints secret values: keys and tokens are only
 reported as "set (N characters)". Network checks use GET requests, except the
-optional integrations are checked only when configured. ``--retry-sync``
-re-sends one job record to the user's own private Supabase through the Worker
-(an idempotent upsert).
+optional integrations are checked only when configured.
 """
 
 from __future__ import annotations
@@ -120,7 +118,7 @@ def check_env(report: Report) -> dict[str, str]:
     path = Path(LOADED_ENV.get("path") or PROJECT_ROOT / ".env")
     if not path.is_file():
         report.line(OK, f"No .env file at {path}; local-only use does not require one.",
-                    "Add integration settings only if you choose Reactive Resume Apply now/tracker features or optional cloud sync.")
+                    "Add integration settings only if you choose Reactive Resume Apply now/tracker features.")
         file_values = {}
     else:
         report.line(OK, f"Loaded {path}")
@@ -128,15 +126,12 @@ def check_env(report: Report) -> dict[str, str]:
     details = {
         "RXRESUME_API_KEY": "Reactive Resume read-only key; needed for the built-in Apply now workflow.",
         "RXRESUME_WRITE_API_KEY": "Reactive Resume Full access tracker key; needed to create or update Apply now records.",
-        "APPLICATION_AUTOPILOT_API_URL": "Cloud Worker URL; only for optional cloud copies of selected job records.",
-        "APPLICATION_AUTOPILOT_API_TOKEN": "Cloud Worker token; only for optional cloud copies of selected job records.",
         "RXRESUME_BASE_URL": "Optional Reactive Resume server override (default https://rxresu.me).",
     }
-    for name in ("RXRESUME_API_KEY", "RXRESUME_WRITE_API_KEY", "APPLICATION_AUTOPILOT_API_URL",
-                 "APPLICATION_AUTOPILOT_API_TOKEN", "RXRESUME_BASE_URL"):
+    for name in ("RXRESUME_API_KEY", "RXRESUME_WRITE_API_KEY", "RXRESUME_BASE_URL"):
         value = os.environ.get(name, "")
         label = "RXRESUME_WRITE_API_KEY (`Autopilot job tracking`)" if name == "RXRESUME_WRITE_API_KEY" else name
-        shown = value if name in {"RXRESUME_BASE_URL", "APPLICATION_AUTOPILOT_API_URL"} else _masked(value)
+        shown = value if name == "RXRESUME_BASE_URL" else _masked(value)
         if value:
             report.line(OK, f"{label}: {shown}")
         else:
@@ -144,6 +139,8 @@ def check_env(report: Report) -> dict[str, str]:
     for name in LOADED_ENV.get("shell_overrides", []):
         report.line(WARN, f"{name} is also exported in your shell with a different value; the shell value wins over .env",
                     f"Remove the old export (e.g. from ~/.zshrc or a conda env), or run: unset {name}")
+    for name in LOADED_ENV.get("retired_names", []):
+        report.line(OK, f"`{name}` in .env is no longer used (cloud sync was removed); you can delete that line.")
     for name in LOADED_ENV.get("unknown_names", []):
         guess = difflib.get_close_matches(name, sorted(KNOWN_NAMES), n=1, cutoff=0.8)
         if guess:
@@ -197,59 +194,8 @@ def check_rxresume(report: Report) -> None:
                     "Create a new Full access key named `Autopilot job tracking` and replace it in .env.")
 
 
-def check_worker(report: Report, retry_job: int | None, data_dir) -> None:
-    report.section("5 · Cloudflare Worker + Supabase")
-    url = os.environ.get("APPLICATION_AUTOPILOT_API_URL", "").strip().rstrip("/")
-    token = os.environ.get("APPLICATION_AUTOPILOT_API_TOKEN", "").strip()
-    if not url and not token and retry_job is None:
-        report.line(OK, "Not configured; Cloudflare and Supabase are optional and only used for selected-job cloud copies.")
-        return
-    if not url:
-        report.line(FAIL, "APPLICATION_AUTOPILOT_API_URL is not set", "Configure your optional cloud Worker or leave cloud sync disabled.")
-        return
-    if not token:
-        report.line(FAIL, "APPLICATION_AUTOPILOT_API_TOKEN is not set", "Configure your optional cloud Worker token or leave cloud sync disabled.")
-        return
-    report.line(OK, f"Worker {url} (deployed from ./cloudflare in your own Cloudflare account)")
-    status, body = _http_get(f"{url}/health", {})
-    if status == 200:
-        report.line(OK, "GET /health → 200")
-    else:
-        if status is None:
-            report.line(FAIL, f"Could not reach the Worker ({body[:120]})", "Check your internet connection or VPN, then run doctor again.")
-        else:
-            report.line(FAIL, f"GET /health → {status} {body[:120]}", "Check the Worker in the Cloudflare dashboard, or redeploy: cd cloudflare && npx wrangler deploy")
-        return
-    if not token:
-        report.line(FAIL, "APPLICATION_AUTOPILOT_API_TOKEN is not set")
-        return
-    status, body = _http_get(f"{url}/api/v1/jobs?limit=1", {"Authorization": f"Bearer {token}"})
-    if status == 200:
-        report.line(OK, "Authenticated GET /api/v1/jobs → 200 (token, Worker secrets and Supabase read all work)")
-    elif status == 401:
-        report.line(FAIL, "Authenticated GET → 401: the token in .env does not match the Worker secret AUTOPILOT_API_TOKEN",
-                    "cd cloudflare && npx wrangler secret put AUTOPILOT_API_TOKEN   (paste the same value as in .env)")
-    else:
-        report.line(FAIL, f"Authenticated GET → {status}: {_error_text(body) or body[:120]}",
-                    "Check SUPABASE_URL / SUPABASE_SECRET_KEY on the Worker: cd cloudflare && npx wrangler secret list")
-    if retry_job is not None:
-        from application_autopilot.cloud_sync import CloudSyncError, sync_local_jobs
-
-        try:
-            result = sync_local_jobs(data_dir, [retry_job])
-            report.line(OK, f"Re-sent job {retry_job} to Supabase: {result}")
-        except CloudSyncError as exc:
-            hint = ""
-            if "invalid response" in str(exc).lower():
-                hint = ("The deployed Worker still has the empty-reply bug. Deploy the fixed Worker:\n"
-                        f"cd \"{PROJECT_ROOT / 'cloudflare'}\" && npx wrangler deploy")
-            report.line(FAIL, f"Re-sending job {retry_job} failed: {exc}", hint)
-    else:
-        report.line(OK, "Write path not tested (add --retry-sync with --job to re-send one job record)")
-
-
 def check_ai_provider(report: Report) -> None:
-    report.section("6 · Selected AI provider")
+    report.section("5 · Selected AI provider")
     try:
         from application_autopilot.ai_provider import provider_status, selected_ai_provider
 
@@ -276,14 +222,13 @@ def check_ai_provider(report: Report) -> None:
 
 
 def check_job(report: Report, job_id: int, data_dir) -> None:
-    report.section(f"7 · Job {job_id}")
-    from application_autopilot.db import connect, get_job, list_integration_syncs
+    report.section(f"6 · Job {job_id}")
+    from application_autopilot.db import connect, get_job
     from application_autopilot.draft_queue import latest_drafts, prepared_documents
 
     connection = connect(data_dir)
     try:
         job, _ = get_job(connection, job_id)
-        syncs = {row["integration"]: dict(row) for row in list_integration_syncs(connection) if int(row["job_id"]) == job_id}
     finally:
         connection.close()
     if not job:
@@ -310,13 +255,10 @@ def check_job(report: Report, job_id: int, data_dir) -> None:
     drafts = latest_drafts(job_id, directory)
     if drafts.get("unanswered"):
         report.line(WARN, f"The AI brief listed {drafts['unanswered']} application question(s) without an approved answer; the run will pause until they are approved in Answer library")
-    supabase = syncs.get("supabase")
-    if supabase and supabase.get("state") == "failed":
-        report.line(WARN, f"Last cloud sync failed ({supabase.get('updated_at')}): {supabase.get('detail')}")
     print(f"\n  Next: application-autopilot apply queue {job_id}")
 
 
-def run_doctor(job_id: int | None = None, retry_sync: bool = False, data_dir=None, skip_network: bool = False) -> int:
+def run_doctor(job_id: int | None = None, data_dir=None, skip_network: bool = False) -> int:
     from application_autopilot.db import database_path
 
     directory = database_path(data_dir).parent
@@ -327,7 +269,6 @@ def run_doctor(job_id: int | None = None, retry_sync: bool = False, data_dir=Non
     check_env(report)
     if not skip_network:
         check_rxresume(report)
-        check_worker(report, job_id if retry_sync else None, directory)
     check_ai_provider(report)
     if job_id is not None:
         check_job(report, job_id, directory)

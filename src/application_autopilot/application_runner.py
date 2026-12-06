@@ -24,7 +24,6 @@ from application_autopilot.application_answers import (
 from application_autopilot.application_preparation import latest_unanswered_questions_file, load_unanswered_questions
 from application_autopilot.language_detection import detect_job_language
 from application_autopilot.browser_apply import ApplicationBrowserSession, BrowserApplyError, FIELD_LABELS
-from application_autopilot.cloud_sync import sync_local_jobs
 from application_autopilot.db import (
     connect,
     database_path,
@@ -462,11 +461,7 @@ def start_application(
         job = {**job, "application_url": direct_link}
         print(f"Direct application link (opened instead of the posting): {direct_link}")
     print(f"Detected application language: {application_language} ({language_detection['confidence']} confidence). Exact answer reuse will use this language only.")
-    cloud_enabled = bool(os.environ.get("APPLICATION_AUTOPILOT_API_URL", "").strip() and os.environ.get("APPLICATION_AUTOPILOT_API_TOKEN", "").strip())
-    if cloud_enabled:
-        print("This one-job action sends the posting record to the configured private cloud, creates or links a Saved Reactive Resume entry with the selected PDFs, and opens the employer site in a visible browser.")
-    else:
-        print("Cloud sync is not configured. This action keeps the job record local, creates or links a Saved Reactive Resume entry with the selected PDFs, and opens the employer site in a visible browser.")
+    print("This one-job action keeps the job record local, creates or links a Saved Reactive Resume entry with the selected PDFs, and opens the employer site in a visible browser.")
     print("Your reusable contact profile and browser sign-in stay on this computer. The browser helper only fills empty, clearly labelled contact fields and never checks legal/consent boxes.")
     if not _confirm_phrase(f"Continue with job {job_id}? Type APPLY {job_id}: ", f"APPLY {job_id}"):
         print("No application was opened.")
@@ -498,16 +493,6 @@ def start_application(
         letter_pdf = _export_pdf(read_client, str(letter_id), "cover-letter", directory) if letter_id else None
         resume_record = _private_document_record(resume_pdf, "resume", str(resume_id))
         letter_record = _private_document_record(letter_pdf, "cover letter", str(letter_id)) if letter_pdf and letter_id else None
-
-    if cloud_enabled:
-        cloud_result = sync_local_jobs(directory, [job_id])
-        connection = connect(directory)
-        try:
-            with connection:
-                set_integration_sync(connection, "supabase", job_id, "synced")
-                log_activity(connection, "Selected application job synced to cloud", source="Cloud sync", outcome="completed", result_count=cloud_result["jobs_synced"])
-        finally:
-            connection.close()
 
     application_id, created = _prepare_rxresume_entry(
         write_client,

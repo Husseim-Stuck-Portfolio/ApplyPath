@@ -9,9 +9,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 LOADED_ENV: dict = {"path": "", "loaded": [], "shell_overrides": [], "unknown_names": []}
 KNOWN_NAMES = {
     "RXRESUME_BASE_URL", "RXRESUME_API_KEY", "RXRESUME_WRITE_API_KEY", "APPLICATION_AUTOPILOT_DATA_DIR",
-    "APPLICATION_AUTOPILOT_API_URL", "APPLICATION_AUTOPILOT_API_TOKEN", "APPLICATION_AUTOPILOT_CLAUDE_TIMEOUT_SECONDS",
+    "APPLICATION_AUTOPILOT_CLAUDE_TIMEOUT_SECONDS",
     "APPLICATION_AUTOPILOT_DRAFT_TIMEOUT_SECONDS", "APPLICATION_AUTOPILOT_PDF_BROWSER",
 }
+# Settings from features that were removed; doctor says they can be deleted instead of guessing a typo.
+RETIRED_NAMES = {"APPLICATION_AUTOPILOT_API_URL", "APPLICATION_AUTOPILOT_API_TOKEN"}
 
 
 def env_file_path(path: str | Path | None = None) -> Path:
@@ -55,6 +57,7 @@ def load_local_environment(path: str | Path | None = None) -> None:
     values = read_env_file(env_path)
     LOADED_ENV["path"] = str(env_path)
     LOADED_ENV["unknown_names"] = sorted(key for key in values if key not in KNOWN_NAMES)
+    LOADED_ENV["retired_names"] = sorted(key for key in values if key in RETIRED_NAMES)
     for key, value in values.items():
         if key in os.environ and os.environ[key] != value:
             if key not in LOADED_ENV["shell_overrides"]:

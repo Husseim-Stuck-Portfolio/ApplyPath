@@ -33,7 +33,6 @@ from application_autopilot.candidate_skills import load_skill_overrides, save_sk
 from application_autopilot.candidate_profile_edits import apply_candidate_profile_edits, load_candidate_profile_edits, save_candidate_profile_edits
 from application_autopilot.profile_import import import_resume_json
 from application_autopilot.browser_apply import browser_support_status
-from application_autopilot.cloud_sync import CloudSyncError, check_cloud_status, sync_local_jobs
 from application_autopilot.config import load_local_environment
 from application_autopilot.db import (
     STATUSES,
@@ -874,7 +873,7 @@ def _application_insights_tab(rx_snapshot: dict) -> None:
         counts[1].metric("Importable from original posting links", len(pending_linked))
         counts[2].metric("Linkless awaiting import", len(pending_missing))
         counts[3].metric("Still need a real link", len(missing_links))
-        st.caption("Importing copies tracker titles, companies, locations, dates and stages to your private local pipeline. It does not write to RxResume or Supabase. Records with no original URL are kept as historical entries; no link is invented, and they cannot be applied to or cloud-synced until a real posting link is attached.")
+        st.caption("Importing copies tracker titles, companies, locations, dates and stages to your private local pipeline. It does not write to RxResume. Records with no original URL are kept as historical entries; no link is invented, and they cannot be applied to or synced until a real posting link is attached.")
         if pending_linked and st.button(f"Import {len(pending_linked)} linked posting(s)", type="primary", key="import_rxresume_linked_jobs"):
             try:
                 result = import_linked_applications(pending_linked, data_dir)
@@ -1544,7 +1543,7 @@ def _answer_library_tab(jobs: list[dict] | None = None) -> None:
                 disabled=not reviewed_for_sharing,
                 key="community_question_download",
             )
-    st.caption(f"Stored privately on this computer: {answer_catalog_path(data_dir)}. Answers are never synced to Supabase or RxResume.")
+    st.caption(f"Stored privately on this computer: {answer_catalog_path(data_dir)}. Answers never leave this computer.")
 
 
 def _load_candidate_profile_documents() -> tuple[dict, dict]:
@@ -2214,7 +2213,7 @@ def _skill_intelligence_tab(jobs: list[dict]) -> None:
                 st.success(f"Added {name} to the local skill vocabulary.")
                 st.rerun()
 
-    st.caption("All learning notes and links stay in the local ApplyPath data folder. No CV text or learning log is sent to Supabase or Reactive Resume.")
+    st.caption("All learning notes and links stay in the local ApplyPath data folder. No CV text or learning log is sent to Reactive Resume or anywhere else.")
 
 
 def _sources_settings_tab() -> None:
@@ -2491,7 +2490,7 @@ def _saved_for_later_tab(all_jobs: list[dict], entries: dict[str, dict]) -> None
     if actions[3].button("🙅 Not interested", key="later_drop", disabled=not chosen, width="stretch"):
         finish("not_interested", "Marked not interested:")
     with actions[4].popover("🗑️ Delete", width="stretch", disabled=not chosen):
-        st.caption("Deletes the selected postings and their local history from this computer. Reactive Resume and the cloud copy are not touched.")
+        st.caption("Deletes the selected postings and their local history from this computer. Reactive Resume is not touched.")
         if st.button(f"Delete {len(chosen)} posting(s)", key="later_delete", type="primary"):
             connection = connect()
             try:
@@ -2697,12 +2696,12 @@ def _connections_tab() -> None:
     _page_hero(
         "Choose what connects · AI and optional services",
         "Connections",
-        "The local workspace works without a cloud account. Choose an AI provider only when you want an AI-assisted action.",
+        "Everything works on this computer without an account. Choose an AI provider only when you want an AI-assisted action.",
     )
     flash_message = st.session_state.pop("connections_flash_message", "")
     if flash_message:
         st.success(str(flash_message))
-    st.info("Local job tracking, saved answers, and manual document preparation do not require accounts. The built-in CV importer accepts a Reactive Resume JSON export only, so an account may be needed to create that file. Apply now requires a Reactive Resume account, a read-only API key, and a Full access tracking key; Full access permits deletion in Reactive Resume, though ApplyPath does not use it to delete. Without those keys, the built-in Apply now runner is unavailable. Cloudflare and Supabase are not needed unless you choose optional cloud copies of selected job records.")
+    st.info("Local job tracking, saved answers, and manual document preparation do not require accounts. The built-in CV importer accepts a Reactive Resume JSON export only, so an account may be needed to create that file. Apply now requires a Reactive Resume account, a read-only API key, and a Full access tracking key; Full access permits deletion in Reactive Resume, though ApplyPath does not use it to delete. Without those keys, the built-in Apply now runner is unavailable.")
     settings = _load_local_settings()
 
     ai_settings = load_ai_settings()
@@ -2791,7 +2790,6 @@ def _connections_tab() -> None:
         "- **Claude Code account:** only if Claude Code is your selected provider or you use its interactive drafting tools.\n"
         "- **AI API account and key:** only for a remote OpenAI-compatible provider. A local Ollama/LM Studio endpoint needs no account.\n"
         "- **Reactive Resume:** the CV importer accepts a Reactive Resume JSON export only, so an account may be needed to create that file. Built-in Apply now needs a read-only key and a Full access tracking key; the latter also permits deletion in Reactive Resume. Without those keys, local search and document preparation remain available, but ApplyPath's Apply now runner cannot start.\n"
-        "- **Cloudflare Worker and Supabase:** not required for local use or the assisted apply flow; they are only for optional remote copies of selected job records.\n"
         "- **LinkedIn:** only if you choose to download your own Experience/Skills archive; ApplyPath never signs in or fetches your profile.\n"
         "- **GitHub:** only if you choose to share a reviewed, question-only contribution with the community. Employer-site sign-ins are handled by you in the visible browser."
     )
@@ -2861,9 +2859,9 @@ def _connections_tab() -> None:
 
 def _infrastructure_tab(jobs: list[dict]) -> None:
     _page_hero(
-        "System health · selected sync only",
+        "System health · everything runs on this computer",
         "Your workspace and connected services",
-        "Check local setup and optional integrations. Keep job records on this computer, or configure a cloud copy and choose which records to send.",
+        "Check the local setup and the optional Reactive Resume tracker. Job records stay on this computer; only roles you select are sent to Reactive Resume.",
     )
     active_jobs = [job for job in jobs if not job.get("duplicate_of_job_id")]
     hidden_duplicates = [job for job in jobs if job.get("duplicate_of_job_id")]
@@ -2879,9 +2877,7 @@ def _infrastructure_tab(jobs: list[dict]) -> None:
     evidence = load_candidate_evidence(PROJECT_ROOT)
     rx_key_set = bool(os.environ.get("RXRESUME_API_KEY"))
     rx_write_key_set = bool(os.environ.get("RXRESUME_WRITE_API_KEY"))
-    api_url_set = bool(os.environ.get("APPLICATION_AUTOPILOT_API_URL"))
-    api_token_set = bool(os.environ.get("APPLICATION_AUTOPILOT_API_TOKEN"))
-    api_host = urlsplit(os.environ.get("APPLICATION_AUTOPILOT_API_URL", "")).hostname or "Not configured"
+    ai_ready, ai_message = provider_status()
 
     stages = st.columns(3)
     with stages[0]:
@@ -2892,12 +2888,13 @@ def _infrastructure_tab(jobs: list[dict]) -> None:
             st.success("Ready" if path.exists() and evidence.get("available") else "Review local setup")
     with stages[1]:
         with st.container(border=True):
-            st.markdown("#### 2 · Optional cloud copy")
-            cloud_configured = api_url_set and api_token_set
-            st.markdown(f'<div class="autopilot-card-title">{"Configured" if cloud_configured else "Optional · not configured"}</div>', unsafe_allow_html=True)
-            st.caption("Worker connection")
-            st.caption(api_host if api_url_set else "Cloudflare Worker and Supabase are only needed for remote copies of selected job records.")
-            st.success("Ready to check" if cloud_configured else "Local records are ready")
+            st.markdown("#### 2 · AI on this computer")
+            st.markdown(f'<div class="autopilot-card-title">{html_lib.escape(provider_label())}</div>', unsafe_allow_html=True)
+            st.caption(ai_message)
+            if ai_ready:
+                st.success("Ready")
+            else:
+                st.info("Optional · see Command center to set it up")
     with stages[2]:
         with st.container(border=True):
             st.markdown("#### 3 · Application tracker")
@@ -2915,13 +2912,11 @@ def _infrastructure_tab(jobs: list[dict]) -> None:
         {"Component": "SQLite job store", "State": "Ready" if path.exists() else "Not created", "Details": f".application-autopilot/jobs.sqlite3 · {db_size / 1024:.1f} KB · {len(active_jobs)} active jobs · {len(hidden_duplicates)} hidden duplicates · {source_count} sources"},
         {"Component": "Candidate profile", "State": "Found" if profile_path.exists() else "Missing", "Details": "Matching phrases stay on this computer"},
         {"Component": "Python runtime", "State": platform.python_version(), "Details": "Local dashboard and source collectors"},
-        {"Component": "Cloudflare Worker URL", "State": "Set" if api_url_set else "Optional · not set", "Details": api_host if api_url_set else "Only for optional cloud copies"},
-        {"Component": "Worker token", "State": "Set" if api_token_set else "Optional · not set", "Details": "Secret value is never displayed"},
         {"Component": "Reactive Resume read key", "State": "Set" if rx_key_set else "Not set", "Details": "Needed for built-in Apply now; read-only resume inventory access"},
         {"Component": "Reactive Resume application key", "State": "Set" if rx_write_key_set else "Not set", "Details": "Full access; needed to create or update Apply now tracker entries"},
-        {"Component": "Local activity history", "State": "Ready", "Details": f"{event_count} events stored in SQLite; not included in cloud sync"},
+        {"Component": "Local activity history", "State": "Ready", "Details": f"{event_count} events stored in SQLite on this computer"},
         ], hide_index=True, width="stretch")
-        st.caption("CV evidence and activity history stay on this computer. Only job records you explicitly select are sent to configured destinations.")
+        st.caption("CV evidence and activity history stay on this computer. Only job records you explicitly select are sent to Reactive Resume.")
 
     if not (rx_key_set and rx_write_key_set):
         with st.expander("Set up Reactive Resume for Apply now (optional)"):
@@ -2932,58 +2927,21 @@ def _infrastructure_tab(jobs: list[dict]) -> None:
             )
             st.warning("The Full access key also permits deletion in Reactive Resume. ApplyPath uses it for tracker operations and does not use it to delete, but the key still has that permission.")
 
-    st.markdown("### Check your cloud connection")
-    check_col, check_text = st.columns([1, 2.8], vertical_alignment="center")
-    if check_col.button("Run read-only check", type="primary", key="probe_cloud", disabled=not (api_url_set and api_token_set), width="stretch"):
-        with st.spinner("Checking the Worker and authenticated storage read…"):
-            status = check_cloud_status()
-        st.session_state["cloud_probe"] = status
-        outcome = "healthy" if status.get("worker_ok") and status.get("storage_ok") else "unavailable"
-        _log_event("Cloud health check", source="Cloudflare Worker", outcome=outcome, detail=status.get("message", ""))
-    with check_text:
-        st.caption("This checks Worker availability and reads a small cloud sample. It does not upload jobs or candidate data.")
-    if not (api_url_set and api_token_set):
-        st.info("Cloud sync is optional. Configure your own Cloudflare Worker URL and token in the private local `.env` only if you want remote copies of selected job records. Without them, the records stay on this computer.")
-    status = st.session_state.get("cloud_probe")
-    if status:
-        health_cards = st.columns(3)
-        health_cards[0].metric("Worker", "Online" if status.get("worker_ok") else "Unavailable", delta=f"HTTP {status.get('worker_http_status')}" if status.get("worker_http_status") else None)
-        health_cards[1].metric("Worker → Supabase", "Connected" if status.get("storage_ok") else "Unavailable", delta=f"HTTP {status.get('api_http_status')}" if status.get("api_http_status") else None)
-        health_cards[2].metric("Cloud sample", f"{status.get('sample_job_count')} job(s)" if status.get("storage_ok") else "Not read")
-        if status.get("message"):
-            st.warning(status["message"])
-        elif status.get("storage_ok"):
-            st.success("Authenticated read succeeded. No job descriptions or CV information were displayed by this check.")
-
     st.markdown("### Sync progress")
-    st.markdown('<div class="autopilot-section-note">Cloud copies are optional. If you configure them, select the job records to send; CV material and local activity stay here.</div>', unsafe_allow_html=True)
-    cloud_count = sum((job.get("integrations") or {}).get("supabase", {}).get("state") in {"synced", "already_exists"} for job in active_jobs)
+    st.markdown('<div class="autopilot-section-note">Every role is saved on this computer. Select the roles you want to track in Reactive Resume; CV material and local activity stay here.</div>', unsafe_allow_html=True)
     rx_count = sum((job.get("integrations") or {}).get("rxresume", {}).get("state") in {"synced", "already_exists"} for job in active_jobs)
-    waiting_count = sum(
-        (job.get("integrations") or {}).get("supabase", {}).get("state") not in {"synced", "already_exists"}
-        or (job.get("integrations") or {}).get("rxresume", {}).get("state") not in {"synced", "already_exists"}
-        for job in active_jobs
-    )
-    queue_metrics = st.columns(3)
+    queue_metrics = st.columns(2)
     for column, label, number, note in (
         (queue_metrics[0], "Local inventory", len(active_jobs), "Saved on this computer"),
-        (queue_metrics[1], "In Supabase", cloud_count, f"{max(0, len(active_jobs) - cloud_count)} waiting"),
-        (queue_metrics[2], "In RxResume", rx_count, f"{waiting_count} record(s) still need a destination"),
+        (queue_metrics[1], "In RxResume", rx_count, f"{max(0, len(active_jobs) - rx_count)} not tracked there yet"),
     ):
         with column:
             with st.container(border=True):
                 st.metric(label, number)
                 st.caption(note)
     if len(active_jobs):
-        st.progress(min(1.0, cloud_count / len(active_jobs)), text=f"{cloud_count} of {len(active_jobs)} active roles in Supabase · {rx_count} in RxResume")
-    st.caption("Choose selected postings below. Supabase storage happens first; RxResume tracking unlocks after cloud sync succeeds.")
-    select_a, select_b = st.columns(2)
-    if select_a.button("Select jobs missing from cloud", key="infra_select_cloud_missing"):
-        _set_selection(
-            [job for job in active_jobs if (job.get("integrations") or {}).get("supabase", {}).get("state") not in {"synced", "already_exists"}],
-            True,
-        )
-    if select_b.button("Select jobs missing from RxResume", key="infra_select_rx_missing"):
+        st.progress(min(1.0, rx_count / len(active_jobs)), text=f"{rx_count} of {len(active_jobs)} active roles in RxResume")
+    if st.button("Select jobs missing from RxResume", key="infra_select_rx_missing"):
         _set_selection(
             [job for job in active_jobs if (job.get("integrations") or {}).get("rxresume", {}).get("state") not in {"synced", "already_exists"}],
             True,
@@ -3668,12 +3626,11 @@ def _render_job_card(job: dict, evidence: dict | None = None, *, namespace: str 
                 badges.append("Possible duplicate")
             source_names = job.get("source_names") or [job.get("source") or "Manual"]
             badges.extend(str(value) for value in source_names if value)
-            for integration in ("supabase", "rxresume"):
-                state = (job.get("integrations") or {}).get(integration, {}).get("state")
-                if state in {"synced", "already_exists"}:
-                    badges.append("Cloud saved" if integration == "supabase" else "RxResume saved")
-                elif state == "failed":
-                    badges.append("Cloud sync needs attention" if integration == "supabase" else "RxResume sync needs attention")
+            rx_state = (job.get("integrations") or {}).get("rxresume", {}).get("state")
+            if rx_state in {"synced", "already_exists"}:
+                badges.append("RxResume saved")
+            elif rx_state == "failed":
+                badges.append("RxResume sync needs attention")
             st.markdown("".join(f'<span class="autopilot-chip">{html_lib.escape(item)}</span>' for item in dict.fromkeys(badges)), unsafe_allow_html=True)
             if not compact and str(job.get("status") or "discovered") not in {"rejected", "not_interested", "closed"}:
                 try:
@@ -3716,10 +3673,9 @@ def _render_job_card(job: dict, evidence: dict | None = None, *, namespace: str 
                     st.success(f"The six-month reapplication window is open. Previous application: {application_match.get('application_date')}.")
                 else:
                     st.info("This looks like a similar role already in your tracker. Review the existing card before adding another copy.")
-            for integration, label in (("supabase", "Cloud sync"), ("rxresume", "RxResume sync")):
-                sync = (job.get("integrations") or {}).get(integration, {})
-                if sync.get("state") == "failed" and sync.get("detail"):
-                    st.caption(f"{label}: {sync['detail']}")
+            sync = (job.get("integrations") or {}).get("rxresume", {})
+            if sync.get("state") == "failed" and sync.get("detail"):
+                st.caption(f"RxResume sync: {sync['detail']}")
 
             if not str(job.get("url") or "").strip():
                 st.warning("Historical tracker record only. The original employer posting URL was not included in Reactive Resume; attach a real link from Applications & insights before opening or syncing this role.")
@@ -3879,7 +3835,7 @@ def _render_hidden_duplicate_list(jobs: list[dict], namespace: str) -> None:
                         connection.close()
                     st.rerun()
                 delete_confirm_key = _stable_widget_key(f"{namespace}_confirm_delete_hidden_duplicate", str(job["id"]))
-                delete_confirm = delete_col.checkbox("Confirm", key=delete_confirm_key, help="Delete this local job and its local application history; remote RxResume and Supabase records remain untouched.")
+                delete_confirm = delete_col.checkbox("Confirm", key=delete_confirm_key, help="Delete this local job and its local application history; remote RxResume records remain untouched.")
                 if delete_col.button(
                     "Delete local",
                     key=_stable_widget_key(f"{namespace}_delete_hidden_duplicate", str(job["id"])),
@@ -4028,58 +3984,17 @@ def _render_integration_actions(selected_jobs: list[dict], namespace: str) -> No
         st.success(f"Marked {len(selected_jobs)} role(s) as not interested in the local pipeline.")
         st.rerun()
 
-    cloud_col, rx_col = st.columns(2)
+    rx_col = st.container()
     missing_url_count = sum(not str(job.get("url") or "").strip() for job in selected_jobs)
     already_imported_in_rxresume = any(
         str(((job.get("integrations") or {}).get("rxresume") or {}).get("detail") or "").startswith("Imported from Reactive Resume")
         for job in selected_jobs
     )
-    cloud_confirm = cloud_col.checkbox(
-        f"Send these {len(selected_jobs)} job records and source details to the private Supabase database",
-        key=f"{namespace}_confirm_cloud",
-        disabled=bool(missing_url_count),
-    )
-    if missing_url_count:
-        cloud_col.info(f"{missing_url_count} selected record(s) have no original posting link. They can be managed locally, but cannot be synced to Supabase or Reactive Resume until you attach a real URL.")
-    if cloud_col.button(
-        "Save selected jobs to cloud",
-        type="primary",
-        disabled=not cloud_confirm or bool(missing_url_count),
-        key=f"{namespace}_sync_cloud",
-        width="stretch",
-    ):
-        try:
-            result = sync_local_jobs(job_ids=selected_ids)
-            connection = connect()
-            try:
-                with connection:
-                    for job_id in selected_ids:
-                        set_integration_sync(connection, "supabase", job_id, "synced")
-                    log_activity(connection, "Selected jobs synced to Supabase", source="Cloudflare Worker", outcome="completed", result_count=result["jobs_synced"])
-            finally:
-                connection.close()
-            st.success(f"Saved {result['jobs_synced']} job(s) and {result['sources_synced']} source records to your private cloud database.")
-            st.rerun()
-        except CloudSyncError as exc:
-            connection = connect()
-            try:
-                with connection:
-                    for job_id in selected_ids:
-                        set_integration_sync(connection, "supabase", job_id, "failed", detail=str(exc))
-                    log_activity(connection, "Selected cloud sync", source="Cloudflare Worker", outcome="failed", result_count=0, detail=str(exc))
-            finally:
-                connection.close()
-            st.error(str(exc))
-
     has_rx_write_key = bool(os.environ.get("RXRESUME_WRITE_API_KEY", "").strip())
-    selected_in_cloud = all(
-        (job.get("integrations") or {}).get("supabase", {}).get("state") in {"synced", "already_exists"}
-        for job in selected_jobs
-    )
     rx_confirm = rx_col.checkbox(
-        f"Create or link {len(selected_jobs)} Saved entries after cloud storage",
+        f"Create or link {len(selected_jobs)} Saved entries in Reactive Resume",
         key=f"{namespace}_confirm_rxresume",
-        disabled=not has_rx_write_key or not selected_in_cloud or bool(missing_url_count) or already_imported_in_rxresume,
+        disabled=not has_rx_write_key or bool(missing_url_count) or already_imported_in_rxresume,
     )
     if not has_rx_write_key:
         rx_col.info("Add a separate Full access key to local .env, then restart this dashboard. The integration only reads and creates Saved entries.")
@@ -4087,11 +4002,9 @@ def _render_integration_actions(selected_jobs: list[dict], namespace: str) -> No
         rx_col.info("Attach a real employer posting link before syncing these records.")
     elif already_imported_in_rxresume:
         rx_col.info("These records already come from Reactive Resume. They are kept as imported history and will not be created again as new Saved entries.")
-    elif not selected_in_cloud:
-        rx_col.info("Save these selected jobs to Supabase first. Reactive Resume sync unlocks after cloud storage succeeds.")
     if rx_col.button(
         "Sync selected jobs to RxResume",
-        disabled=not has_rx_write_key or not selected_in_cloud or not rx_confirm or bool(missing_url_count) or already_imported_in_rxresume,
+        disabled=not has_rx_write_key or not rx_confirm or bool(missing_url_count) or already_imported_in_rxresume,
         key=f"{namespace}_sync_rxresume",
         width="stretch",
     ):
@@ -4134,7 +4047,7 @@ def _render_integration_actions(selected_jobs: list[dict], namespace: str) -> No
 
     if namespace in {"pipeline", "pipeline_history"}:
         with st.expander("Permanently delete selected local job records"):
-            st.warning("This removes the selected postings and their local source and application history. It does not delete anything from Reactive Resume or Supabase.")
+            st.warning("This removes the selected postings and their local source and application history. It does not delete anything from Reactive Resume.")
             delete_confirm = st.checkbox(
                 f"I understand this will delete {len(selected_jobs)} selected local record(s)",
                 key=f"{namespace}_confirm_delete",
@@ -5698,7 +5611,7 @@ def _application_desk_tab(jobs: list[dict]) -> None:
     st.markdown(f"**{html_lib.escape(str(job.get('title') or 'Untitled role'))}** at **{html_lib.escape(str(job.get('company') or 'Company not listed'))}**")
     if not os.environ.get("RXRESUME_API_KEY") or not os.environ.get("RXRESUME_WRITE_API_KEY"):
         st.warning("Reactive Resume read and application-tracking keys must be available in the project .env before this flow can start.")
-    st.caption("Cloudflare/Supabase sync is optional. When configured, only the job record selected for this run is sent; otherwise it stays in the local database.")
+    st.caption("The job record stays in the local database. Only the Reactive Resume tracker entry for this one role is created or updated.")
     if saved_resume_path:
         local_doc_command = f'application-autopilot apply start {job_id} --resume-pdf "{saved_resume_path}"'
         if saved_letter_path:
@@ -5722,7 +5635,7 @@ def _application_desk_tab(jobs: list[dict]) -> None:
     st.info(f"After you paste the command into Terminal and press Return, check the company and role it prints. When Terminal asks `Continue with job {job_id}? Type APPLY {job_id}:`, type exactly `APPLY {job_id}` and press Return. This starts preparation and opens the employer site; it does not submit the application.")
     with st.expander(f"Terminal walkthrough for job {job_id}: prompts and what they mean", expanded=True):
         st.markdown(
-            f"**1 · Confirm you have the right job.** Type `APPLY {job_id}` only after the company, role, language and posting link printed above it all look right. This is permission to prepare this one job, save/link its PDFs in RxResume, optionally sync its job record when cloud sync is configured, and open the employer site. It is **not** the employer’s Submit button. If the details are wrong, type `CANCEL` and press Return; Terminal will say no application was opened."
+            f"**1 · Confirm you have the right job.** Type `APPLY {job_id}` only after the company, role, language and posting link printed above it all look right. This is permission to prepare this one job, save/link its PDFs in RxResume, and open the employer site. It is **not** the employer’s Submit button. If the details are wrong, type `CANCEL` and press Return; Terminal will say no application was opened."
         )
         st.markdown(
             f"**2 · Follow any extra safety prompts.** If Terminal asks `LINK DOCS {job_id}`, confirm adding the selected PDFs to the existing Saved RxResume entry. If it finds one clear Apply action, check the employer website it prints before typing `OPEN APPLICATION {job_id}`. `FILL {job_id}` fills only empty, clearly labelled contact fields. `ATTACH {job_id}` adds the selected PDFs to the employer’s form; if you skip it, attach them yourself in the browser."
@@ -5793,8 +5706,8 @@ def _workflow_guide_tab() -> None:
         ),
         (
             "02 · Confirm your profile and connections",
-            "Use **Candidate profile** to choose English or German and review your experience, language levels and editable skill phrases. Use **Sources & settings** for search terms, boards and feeds. Use **Connections** and **Infrastructure** to check account links.",
-            "Before an application, the private contact profile needs your name and email. If it is not ready, the Application desk shows the Terminal command `applypath apply profile setup`. Contact details are stored locally by default. When you approve an employer form or submission, the selected answers and documents are sent to that employer. Cloud sync sends selected job records, not your CV, motivation letter or answer library.",
+            "Use **Candidate profile** to choose English or German and review your experience, language levels and editable skill phrases. Use **Sources & settings** for search terms, boards and feeds. Use **Connections** and **System & sync** to check account links.",
+            "Before an application, the private contact profile needs your name and email. If it is not ready, the Application desk shows the Terminal command `applypath apply profile setup`. Contact details are stored locally by default. When you approve an employer form or submission, the selected answers and documents are sent to that employer. Reactive Resume receives only the tracker entry and the PDFs you chose for that role, never your answer library.",
         ),
         (
             "03 · Find jobs with Python",
@@ -5824,7 +5737,7 @@ def _workflow_guide_tab() -> None:
         (
             "08 · Start one application from Terminal",
             "Copy the exact command shown on **Application desk** and run it in Terminal. For local PDFs it looks like `application-autopilot apply start JOB_ID --resume-pdf \"/path/to/resume.pdf\" --letter-pdf \"/path/to/letter.pdf\"`. Type the requested `APPLY JOB_ID` only after checking the employer and role.",
-            "The Python application runner checks prior applications and rejected status, syncs the selected job record to Supabase when configured, creates or links the Saved RxResume entry, attaches and verifies the chosen PDFs, then opens the employer site in a visible browser. You sign in yourself, review the form, and confirm any clearly labelled Apply action. Contact fields are filled only when clearly identified; legal/consent choices and verification challenges stay with you.",
+            "The Python application runner checks prior applications and rejected status, creates or links the Saved RxResume entry, attaches and verifies the chosen PDFs, then opens the employer site in a visible browser. You sign in yourself, review the form, and confirm any clearly labelled Apply action. Contact fields are filled only when clearly identified; legal/consent choices and verification challenges stay with you.",
         ),
         (
             "09 · Finish and verify tracking",
@@ -5843,12 +5756,11 @@ def _workflow_guide_tab() -> None:
 
     st.markdown("### When to use each tool")
     tool_rows = [
-        {"Tool": "Dashboard", "Use it for": "Search controls, selecting jobs, matching, pipeline stages, answer review, language/profile review, PDFs and cloud health."},
+        {"Tool": "Dashboard", "Use it for": "Search controls, selecting jobs, matching, pipeline stages, answer review, language/profile review, PDFs and setup health."},
         {"Tool": "Python", "Use it for": "Public source searches on demand, safe job-page reading, matching helpers and the one-job application runner. You do not need to write Python for normal use."},
         {"Tool": "Terminal", "Use it for": "Starting the dashboard, one-time browser/profile setup, signing into Claude Code, and running the exact `apply start` command displayed for a selected job."},
         {"Tool": "Your AI provider", "Use it for": "Drafting a role-specific CV and motivation letter from the prepared brief, then producing a claims audit. You review and upload the final PDFs."},
         {"Tool": "Reactive Resume", "Use it for": "Your original resume/letter library plus the application tracker. Each job's Saved entry receives the reviewed application PDFs; a verified submission moves that entry to Applied."},
-        {"Tool": "Supabase / Cloudflare", "Use it for": "A private cloud copy of selected job records and source details. Candidate documents and answer-library content are not part of this job sync."},
     ]
     st.dataframe(tool_rows, hide_index=True, width="stretch")
 
@@ -5884,7 +5796,7 @@ def _workflow_guide_tab() -> None:
         {"Section": "Setup", "Tab": "Candidate profile", "Purpose": "Review English/German profile wording, languages and skills."},
         {"Section": "Setup", "Tab": "Sources & settings", "Purpose": "Add/remove search terms, save company boards and configure public feeds."},
         {"Section": "Setup", "Tab": "Connections", "Purpose": "Choose an AI provider and check optional Claude Code sign-in."},
-        {"Section": "Setup", "Tab": "Infrastructure", "Purpose": "Check cloud health, sync history and selected-record sync actions."},
+        {"Section": "Setup", "Tab": "System & sync", "Purpose": "Check local setup health, AI status and send selected roles to Reactive Resume."},
     ]
     st.dataframe(workspace_rows, hide_index=True, width="stretch")
     st.info("The full printable/readable guide is also saved in the project as `docs/WORKSPACE_GUIDE.md`.")
@@ -5909,10 +5821,10 @@ NAV_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ("Find", (("Discover jobs", "🔎"), ("Saved for later", "🅿️"), ("Rank & triage", "🎯"), ("Match & shortlist", "🧩"), ("Job overview", "🗂️"))),
     ("Apply", (("Pipeline", "🛤️"), ("Application desk", "📝"), ("Apply now", "🚀"), ("Answer library", "💬"), ("Follow-ups", "⏰"), ("Interview prep", "🎤"))),
     ("Grow", (("Applications & insights", "📈"), ("Reports & salary", "📊"), ("Skill intelligence", "🧠"))),
-    ("Setup", (("Positioning", "🧭"), ("Candidate profile", "👤"), ("Sources & settings", "⚙️"), ("Connections", "🔌"), ("Infrastructure", "☁️"))),
+    ("Setup", (("Positioning", "🧭"), ("Candidate profile", "👤"), ("Sources & settings", "⚙️"), ("Connections", "🔌"), ("System & sync", "🛠️"))),
 )
 PAGE_NAMES = tuple(name for _, pages in NAV_SECTIONS for name, _ in pages)
-PAGE_ALIASES = {"Overview": "Command center"}
+PAGE_ALIASES = {"Overview": "Command center", "Infrastructure": "System & sync"}
 
 
 def _page_slug(name: str) -> str:
@@ -6211,7 +6123,7 @@ def main() -> None:
         _sources_settings_tab()
         _source_adapter_cards()
         _updates_settings_section()
-    elif page == "Infrastructure":
+    elif page == "System & sync":
         _infrastructure_tab(all_jobs)
 
 

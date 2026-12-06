@@ -480,7 +480,7 @@ def set_integration_sync(
     external_id: str = "",
     detail: str = "",
 ) -> None:
-    allowed_integrations = {"supabase", "rxresume"}
+    allowed_integrations = {"rxresume"}
     allowed_states = {"synced", "already_exists", "failed"}
     if integration not in allowed_integrations or state not in allowed_states:
         raise ValueError("Unsupported integration sync state.")

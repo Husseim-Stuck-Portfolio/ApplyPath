@@ -118,20 +118,21 @@ class OptionalIntegrationDoctorTests(unittest.TestCase):
                     redirect_stdout(io.StringIO()) as out:
                 doctor.check_env(report)
                 doctor.check_rxresume(report)
-                doctor.check_worker(report, None, directory)
             text = out.getvalue()
             self.assertEqual(report.failures, 0)
             self.assertIn("local-only use does not require one", text)
             self.assertIn("Reactive Resume keys are needed only", text)
-            self.assertIn("Cloudflare and Supabase are optional", text)
 
-    def test_partial_cloud_settings_are_reported_as_configured_problem(self):
-        with mock.patch.dict(os.environ, {"APPLICATION_AUTOPILOT_API_URL": "https://cloud.example"}, clear=True), \
-                redirect_stdout(io.StringIO()) as out:
+    def test_old_cloud_settings_are_reported_as_unused_not_as_typos(self):
+        with tempfile.TemporaryDirectory() as directory:
+            missing_env = Path(directory) / ".env"
             report = doctor.Report()
-            doctor.check_worker(report, None, "/tmp/applypath-test")
-        self.assertEqual(report.failures, 1)
-        self.assertIn("APPLICATION_AUTOPILOT_API_TOKEN is not set", out.getvalue())
+            with mock.patch.dict(doctor.LOADED_ENV, {"path": str(missing_env), "shell_overrides": [], "unknown_names": [],
+                                                     "retired_names": ["APPLICATION_AUTOPILOT_API_URL"]}, clear=False), \
+                    redirect_stdout(io.StringIO()) as out:
+                doctor.check_env(report)
+        self.assertEqual((report.failures, report.warnings), (0, 0))
+        self.assertIn("APPLICATION_AUTOPILOT_API_URL` in .env is no longer used", out.getvalue())
 
     def test_ai_off_by_default_is_not_a_doctor_warning(self):
         report = doctor.Report()
