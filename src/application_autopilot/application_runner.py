@@ -25,8 +25,10 @@ from application_autopilot.application_preparation import latest_unanswered_ques
 from application_autopilot.language_detection import detect_job_language
 from application_autopilot.browser_apply import ApplicationBrowserSession, BrowserApplyError, FIELD_LABELS
 from application_autopilot.db import (
+    allow_early_reapply,
     connect,
     database_path,
+    early_reapply_allowed,
     get_job,
     list_application_history,
     log_activity,
@@ -101,7 +103,45 @@ def _job_and_history(job_id: int, data_dir: Path) -> tuple[dict, list[dict]]:
     return job_data, history
 
 
-def _application_round(job: dict, history: list[dict]) -> int:
+def _recent_application_day(job: dict, history: list[dict]) -> date | None:
+    """The latest application to this same position when it is less than six months old, else None."""
+    days = [date.fromisoformat(str(item.get("applied_on") or "")[:10])
+            for item in history if same_role(job, item) and str(item.get("applied_on") or "").strip()]
+    recent = [day for day in days if date.today() < add_months(day, 6)]
+    return max(recent) if recent else None
+
+
+def _confirm_early_reapply(job: dict, history: list[dict], directory: Path) -> bool:
+    """Within six months of the last application: ask whether you really want to apply again. True when allowed."""
+    job_id = int(job["id"])
+    earlier = _recent_application_day(job, history)
+    if earlier is None:
+        return False
+    connection = connect(directory)
+    try:
+        if early_reapply_allowed(connection, job_id):
+            return True
+    finally:
+        connection.close()
+    print(f"\nYou applied to this position on {earlier.isoformat()}, less than six months ago "
+          f"(the usual waiting time ends on {add_months(earlier, 6).isoformat()}).")
+    try:
+        confirmed = _confirm_phrase(f"Do you really want to apply again? Type REAPPLY {job_id} to continue, or anything else to stop: ", f"REAPPLY {job_id}")
+    except EOFError:
+        confirmed = False
+    if not confirmed:
+        raise ValueError(f"Not started: you applied to this position on {earlier.isoformat()}. To apply again anyway, confirm it in the dashboard "
+                         f"(job card → Application history) or type REAPPLY {job_id} when asked.")
+    connection = connect(directory)
+    try:
+        with connection:
+            allow_early_reapply(connection, job_id)
+    finally:
+        connection.close()
+    return True
+
+
+def _application_round(job: dict, history: list[dict], *, allow_early: bool = False) -> int:
     matching = [item for item in history if same_role(job, item)]
     if any(item.get("_application_active") for item in matching):
         raise ValueError("Reactive Resume still shows this role in an active screening, interview, or offer stage. Close or resolve that application before starting another round.")
@@ -117,7 +157,7 @@ def _application_round(job: dict, history: list[dict]) -> int:
         raise ValueError("This position already has an application attempt recorded today.")
     for earlier in prior_days:
         eligible_day = add_months(earlier, 6)
-        if today < eligible_day:
+        if today < eligible_day and not allow_early:
             raise ValueError(
                 f"This position was last applied to on {earlier.isoformat()}. The next attempt is available from {eligible_day.isoformat()}."
             )
@@ -447,7 +487,11 @@ def start_application(
 
     remote_applications, _ = list_applications_with_fallback()
     remote_history = _rxresume_application_history(remote_applications)
-    round_number = _application_round(job, [*history, *remote_history])
+    combined_history = [*history, *remote_history]
+    allow_early = False
+    if not any(item.get("_application_active") or item.get("_application_date_unknown") for item in combined_history if same_role(job, item)):
+        allow_early = _confirm_early_reapply(job, combined_history, directory)
+    round_number = _application_round(job, combined_history, allow_early=allow_early)
 
     print("\nSelected employer application")
     print(f"Role: {job['title']}")

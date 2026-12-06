@@ -22,7 +22,7 @@ import streamlit as st
 from application_autopilot import job_portals, saved_for_later
 from application_autopilot.cli import _platform_search_url
 from application_autopilot.application_profile import PROFILE_FIELDS, load_application_profile, profile_path, save_application_profile
-from application_autopilot.application_insights import attach_posting_url, get_rxresume_application_snapshot, import_linked_applications, imported_application_ids, imported_posting_urls
+from application_autopilot.application_insights import attach_posting_url, get_rxresume_application_snapshot, import_label, import_linked_applications, imported_application_ids, imported_posting_urls, recent_rxresume_imports
 from application_autopilot.application_answers import APPLICATION_ANSWER_CATEGORIES, CHOICE_TYPES, LEAVE_BLANK, answer_catalog_path, is_leave_blank, load_answer_catalog, matching_answer, normalize_answer_language, normalize_question, parse_question_phrasings, save_answer, save_answer_catalog, save_pending_question, save_translation_draft, save_translation_drafts, seed_default_questions, synchronize_translation_companions
 from application_autopilot.application_preparation import build_application_brief, latest_unanswered_questions_file, load_unanswered_questions, save_prepared_pdf
 from application_autopilot.ai_job_extraction import JobExtractionError, extract_public_job_posting_with_ai
@@ -35,6 +35,8 @@ from application_autopilot.profile_import import import_resume_json
 from application_autopilot.browser_apply import browser_support_status
 from application_autopilot.config import load_local_environment
 from application_autopilot.db import (
+    allow_early_reapply,
+    early_reapply_ids,
     STATUSES,
     connect,
     canonicalize_url,
@@ -122,6 +124,7 @@ def _load_jobs() -> list[dict]:
         jobs = [dict(row) for row in list_jobs(connection, limit=500)]
         sync_rows = list_integration_syncs(connection)
         application_rows = [dict(row) for row in list_application_history(connection)]
+        early_reapply = early_reapply_ids(connection)
         duplicate_rows = [dict(row) for row in list_job_deduplications(connection)]
         integrations: dict[int, dict[str, dict]] = {}
         duplicate_map = {int(row["duplicate_job_id"]): row for row in duplicate_rows}
@@ -144,7 +147,8 @@ def _load_jobs() -> list[dict]:
                 reapply_after = add_months(applied_on, 6)
                 job["latest_applied_on"] = applied_on.isoformat()
                 job["reapply_after"] = reapply_after.isoformat()
-                job["reapplication_open"] = date.today() >= reapply_after
+                job["reapplication_open"] = date.today() >= reapply_after or int(job["id"]) in early_reapply
+                job["early_reapply_confirmed"] = date.today() < reapply_after and int(job["id"]) in early_reapply
             else:
                 job["latest_applied_on"] = ""
                 job["reapply_after"] = ""
@@ -295,6 +299,19 @@ def _same_role_in_rxresume(job: dict, application: dict) -> bool:
     return same_role(job, {**application, "title": application.get("role") or application.get("title") or ""})
 
 
+def _reapply_key(job: dict) -> str:
+    return _application_url_key(job.get("url")) or f"{job.get('company')}|{job.get('title')}|{job.get('location')}".casefold()
+
+
+def _reapply_confirmed_keys() -> set[str]:
+    keys = st.session_state.get("discovery_reapply_confirmed")
+    return keys if isinstance(keys, set) else set()
+
+
+def _confirm_discovery_reapply(job: dict) -> None:
+    st.session_state["discovery_reapply_confirmed"] = _reapply_confirmed_keys() | {_reapply_key(job)}
+
+
 def _annotate_discovery_applications(results: list[dict], applications: list[dict], local_jobs: list[dict]) -> None:
     """Mark discovered cards already tracked or applied to, preserving six-month reapplications."""
     submitted_apps = [application for application in applications if _application_may_be_a_prior_attempt(application)]
@@ -354,13 +371,18 @@ def _annotate_discovery_applications(results: list[dict], applications: list[dic
             applied_on = max((value for value in dates if value is not None), default=None)
             reapply_after = add_months(applied_on, 6) if applied_on else None
             active = any(_application_is_active(item) for item in matches)
-            blocked = unknown or active or bool(reapply_after and date.today() < reapply_after)
+            within_window = bool(reapply_after and date.today() < reapply_after)
+            # you confirmed on the card that you really want to apply again within six months
+            reapply_confirmed = within_window and not unknown and not active and _reapply_key(job) in _reapply_confirmed_keys()
+            blocked = unknown or active or (within_window and not reapply_confirmed)
             job["application_match"] = {
                 "kind": "applied",
                 "source": source,
                 "application_date": applied_on.isoformat() if applied_on else "",
                 "reapply_after": reapply_after.isoformat() if reapply_after else "",
                 "blocked": blocked,
+                "within_window": within_window,
+                "reapply_confirmed": reapply_confirmed,
                 "hide_by_default": blocked,
                 "date_unknown": unknown,
                 "active": active,
@@ -619,6 +641,7 @@ def _save_search_records(records: list[dict], query: str, region: str, target_st
         payload["autopilot_region"] = region
         record["source_payload"] = payload
         source_rows = candidate.get("autopilot_sources")
+        record["_reapply_confirmed"] = bool((candidate.get("application_match") or {}).get("reapply_confirmed"))
         prepared.append((record, source_rows[1:] if isinstance(source_rows, list) else []))
 
     saved_ids: list[int] = []
@@ -638,6 +661,8 @@ def _save_search_records(records: list[dict], query: str, region: str, target_st
                     }
                     upsert_job(connection, duplicate_source)
                 update_status(connection, saved_id, target_status)
+                if record.get("_reapply_confirmed"):
+                    allow_early_reapply(connection, saved_id)  # you confirmed applying again within six months
                 saved_ids.append(saved_id)
             provider_names = sorted({str(item.get("source") or "unknown") for item in records})
             log_activity(
@@ -1375,58 +1400,231 @@ def _answer_review_table(entries: list[dict], catalog: dict, data_dir: Path, wid
     st.rerun()
 
 
+COMMUNITY_SHARE_GOAL = 20
+COMMUNITY_SHARE_LIMIT = 50  # questions pre-selected and sent per share
+
+
+def _community_bar(waiting: int) -> None:
+    """Progress bar that counts up to 20 and changes from green to red in one solid colour as it fills."""
+    shown = min(waiting, COMMUNITY_SHARE_GOAL)
+    fill = shown / COMMUNITY_SHARE_GOAL
+    # green up to 30 % full, then a gradual shift to red at 100 %
+    shift = 0.0 if fill <= 0.3 else (fill - 0.3) / 0.7
+    green, red = (22, 163, 74), (220, 38, 38)
+    color = "rgb(" + ",".join(str(round(g + (r - g) * shift)) for g, r in zip(green, red)) + ")"
+    label = f"{shown} of {COMMUNITY_SHARE_GOAL} questions ready to share" + (" · the bar is full, time to share!" if shown == COMMUNITY_SHARE_GOAL else "")
+    st.markdown(
+        f'<div style="margin:.4rem 0 .9rem"><div style="font-size:.95rem;font-weight:600;margin-bottom:.35rem">{label}</div>'
+        f'<div style="background:#e5e7eb;border-radius:999px;height:16px;overflow:hidden">'
+        f'<div style="width:{fill * 100:.0f}%;background:{color};height:100%;border-radius:999px;transition:width .4s"></div></div></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def _similar_question_groups(items: list[dict], threshold: float = 0.85) -> list[list[dict]]:
+    """Groups of near-identical question wordings (same language), for merging before sharing."""
+    import difflib
+
+    def norm(text: str) -> str:
+        return re.sub(r"[^a-z0-9äöüß ]+", "", re.sub(r"\s+", " ", text.casefold())).strip()
+
+    texts = [norm(str(item.get("question") or "")) for item in items]
+    parent = list(range(len(items)))
+
+    def root(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    for i in range(len(items)):
+        for j in range(i + 1, len(items)):
+            if items[i].get("language") != items[j].get("language") or not texts[i] or not texts[j]:
+                continue
+            matcher = difflib.SequenceMatcher(None, texts[i], texts[j])
+            if matcher.real_quick_ratio() >= threshold and matcher.quick_ratio() >= threshold and matcher.ratio() >= threshold:
+                parent[root(j)] = root(i)
+    groups: dict[int, list[dict]] = {}
+    for index, item in enumerate(items):
+        groups.setdefault(root(index), []).append(item)
+    return [group for group in groups.values() if len(group) > 1]
+COMMUNITY_QUOTE = ("“Alone we can do so little; together we can do so much.”", "Helen Keller")
+_CONFETTI_HTML = """
+<div style="position:relative;height:230px;font-family:system-ui,-apple-system,sans-serif;text-align:center;overflow:hidden">
+<canvas id="c" style="position:absolute;inset:0;width:100%;height:100%"></canvas>
+<div style="position:relative;padding-top:52px">
+<div style="font-size:30px;font-weight:700;color:#0f5f5a">Thank you!</div>
+<div style="font-size:16px;color:#334e68;margin-top:6px">__COUNT__ question(s) on their way to the community.</div>
+<div style="font-size:18px;font-style:italic;color:#102a43;margin-top:18px">__QUOTE__</div>
+<div style="font-size:13px;color:#627d98;margin-top:4px">__AUTHOR__</div>
+</div></div>
+<script>
+const c=document.getElementById('c'),x=c.getContext('2d');c.width=c.offsetWidth;c.height=c.offsetHeight;
+const colors=['#16877f','#f0b429','#e12d39','#2186eb','#8e44ad','#27ab83'];
+const p=Array.from({length:160},()=>({x:Math.random()*c.width,y:-Math.random()*c.height,w:6+Math.random()*6,h:8+Math.random()*8,
+ v:2+Math.random()*3,s:(Math.random()-.5)*2,r:Math.random()*6,dr:(Math.random()-.5)*.2,col:colors[Math.floor(Math.random()*colors.length)]}));
+let t=0;(function f(){x.clearRect(0,0,c.width,c.height);for(const q of p){q.y+=q.v;q.x+=q.s;q.r+=q.dr;
+ x.save();x.translate(q.x,q.y);x.rotate(q.r);x.fillStyle=q.col;x.fillRect(-q.w/2,-q.h/2,q.w,q.h);x.restore();}
+ if(++t<260)requestAnimationFrame(f);else x.clearRect(0,0,c.width,c.height);})();
+</script>
+"""
+
+
+def _community_celebration(count: int) -> None:
+    import streamlit.components.v1 as components
+
+    quote, author = COMMUNITY_QUOTE
+    components.html(_CONFETTI_HTML.replace("__COUNT__", str(int(count))).replace("__QUOTE__", html_lib.escape(quote))
+                    .replace("__AUTHOR__", "– " + html_lib.escape(author)), height=240)
+
+
+COMMUNITY_GET_GOAL = 100
+
+
+def _community_get_section(community, data_dir: Path) -> None:
+    """Get the community's questions: a bar (up to 100) of approved questions not in your library yet, checked once a week."""
+    st.markdown("#### ⬇️ Get the community's questions")
+    check = community.weekly_check(data_dir, force=bool(st.session_state.pop("community_check_now", False)))
+    waiting = int(check.get("new") or 0)
+    shown = min(waiting, COMMUNITY_GET_GOAL)
+    checked = ""
+    if check.get("checked_at"):
+        try:
+            checked = datetime.fromisoformat(check["checked_at"]).astimezone().strftime("%d %b %Y, %H:%M")
+        except ValueError:
+            checked = ""
+    label = (f"{shown} of {COMMUNITY_GET_GOAL} new community questions waiting for you" if waiting <= COMMUNITY_GET_GOAL
+             else f"{COMMUNITY_GET_GOAL}+ new community questions waiting for you")
+    st.markdown(
+        f'<div style="margin:.4rem 0 .3rem"><div style="font-size:.95rem;font-weight:600;margin-bottom:.35rem">{label}</div>'
+        f'<div style="background:#e5e7eb;border-radius:999px;height:16px;overflow:hidden">'
+        f'<div style="width:{shown}%;background:#2563eb;height:100%;border-radius:999px;transition:width .4s"></div></div></div>',
+        unsafe_allow_html=True,
+    )
+    st.caption((f"Checked {checked}. " if checked else "") + "ApplyPath looks for new community questions once a week when you open the Answer library; "
+               "only a read request is sent, nothing about you.")
+    if check.get("error"):
+        st.info(check["error"])
+    get_col, check_col = st.columns([3, 1])
+    if get_col.button(f"⬇️ Get the community's questions{f' ({waiting})' if waiting else ''}", key="community_get", type="primary" if waiting else "secondary",
+                      width="stretch", help="Adds questions other job seekers shared to your library, without answers. You answer them yourself."):
+        try:
+            added = community.add_to_library(community.fetch_questions(), data_dir)
+        except community.CommunityError as exc:
+            st.warning(str(exc))
+        else:
+            community.reset_check(data_dir)
+            st.success(f"{added} new question(s) added to your library to answer." if added else "You already have every community question.")
+            if added:
+                st.rerun()
+    if check_col.button("🔄 Check now", key="community_check", width="stretch"):
+        st.session_state["community_check_now"] = True
+        st.rerun()
+
+
+@st.dialog("Share questions with the community")
+def _community_share_dialog(selected: list[dict], shared_before: set[str], data_dir: Path) -> None:
+    """Last check before sending: only the question wording leaves this computer."""
+    from application_autopilot import community_questions as community
+    from application_autopilot.community_contributions import CommunityContributionError
+    from application_autopilot.private_store import save_json
+
+    st.markdown(f"You are about to share **{len(selected)} question(s)**: only their wording, language and category. "
+                "Your answers, employer names, links, dates and notes stay on this computer.")
+    with st.expander("See the questions"):
+        for item in selected:
+            st.caption(f"• {item.get('question', '')}")
+    reviewed = st.checkbox("I checked these questions: no employer names, personal details or confidential wording.", key="community_dialog_reviewed")
+    if st.button("🌍 Yes, share them", type="primary", disabled=not reviewed, width="stretch", key="community_dialog_share"):
+        try:
+            result = community.share_questions(selected)
+        except (CommunityContributionError, community.CommunityError) as exc:
+            st.error(str(exc))
+        else:
+            save_json("community_shared.json", sorted(shared_before | {str(item.get("id")) for item in selected}), data_dir)
+            st.session_state["community_celebrate"] = result["shared"] + result["already_known"]
+            st.rerun()
+
+
 def _community_questions_box(entries: list[dict], data_dir: Path) -> None:
-    """Answer library: share question wording with the community and get the community's questions. Answers never leave."""
+    """Answer library, top of the page: the bar and one Share button; everything else opens on demand. Answers never leave."""
     from application_autopilot import community_questions as community
     from application_autopilot.community_contributions import CommunityContributionError, question_contribution_json
     from application_autopilot.private_store import load_json, save_json
 
     with st.container(border=True):
         st.markdown("### 🌍 Share questions with the ApplyPath community")
-        st.success("🔒 **Your answers stay on this computer and are never shared.** Only the wording of the questions you pick, "
-                   "their language and category are sent, so other job seekers can prepare for them too. Employer names, "
-                   "links, dates, notes and your profile are never included.")
+        celebrated = st.session_state.pop("community_celebrate", 0)
+        if celebrated:
+            _community_celebration(celebrated)
         shared_before = set(load_json("community_shared.json", [], data_dir) or [])
-        labels = {
-            str(item.get("id")): ("✓ shared · " if str(item.get("id")) in shared_before else "") + f"{item.get('question', '')[:130]} · {item.get('language', 'English')}"
-            for item in entries if str(item.get("question") or "").strip() and item.get("source") != "community"
-        }
-        selected_ids = st.multiselect("Questions to share", list(labels), format_func=labels.get, key="community_question_selection",
-                                      placeholder="Pick the questions you were asked")
-        reviewed = st.checkbox("I checked these questions: no employer names, personal details or confidential wording.", key="community_question_reviewed")
-        selected = [item for item in entries if str(item.get("id")) in set(selected_ids)]
-        share_col, get_col = st.columns(2)
-        if not community.is_configured():
-            st.info("Community sharing is not switched on in this copy of ApplyPath yet. You can still download the questions as a file "
-                    "and suggest them on GitHub (New reusable question form).")
-            if selected:
-                try:
-                    share_col.download_button("⬇️ Download question-only file", data=question_contribution_json(selected),
-                                              file_name="applypath-community-questions.json", mime="application/json",
-                                              disabled=not reviewed, key="community_question_download", width="stretch")
-                except CommunityContributionError as exc:
-                    st.error(str(exc))
-        elif share_col.button(f"🌍 Share {len(selected)} question(s)", type="primary", disabled=not (selected and reviewed),
-                              key="community_share", width="stretch"):
-            try:
-                result = community.share_questions(selected)
-            except (CommunityContributionError, community.CommunityError) as exc:
-                st.error(str(exc))
+        # merged wordings: {dropped question id: id of the wording kept}; only the kept one is shared
+        merged = dict(load_json("community_merged.json", {}, data_dir) or {})
+        # questions you met or added yourself; ApplyPath's own starter questions and the community's are already shared
+        to_share = [item for item in entries if str(item.get("question") or "").strip()
+                    and item.get("source") not in {"community", "seeded_draft", "paired_translation"}
+                    and str(item.get("id")) not in shared_before and str(item.get("id")) not in merged]
+        _community_bar(len(to_share))
+        button_slot = st.container()  # filled below, once the selection in the details is known
+        configured = community.is_configured()
+        with st.expander("Choose the questions, merge similar ones, get the community's questions"):
+            st.success("🔒 **Your answers stay on this computer and are never shared.** Only the wording of the questions, their language "
+                       "and category are sent, so other job seekers can prepare for them too. Employer names, links, dates, notes and your "
+                       "profile are never included.")
+            if not to_share:
+                st.caption(f"All your questions are shared ({len(shared_before)} so far). New questions you meet on application forms will fill the bar again.")
+            groups = _similar_question_groups(to_share)
+            if groups:
+                with st.container(border=True):
+                    st.markdown(f"**🔗 {len(groups)} group(s) of similar questions · merge them so each is shared once**")
+                    st.caption("Pick the wording to share for each group. The others are not shared; your answer library stays as it is.")
+                    keep_choice: dict[int, str] = {}
+                    for number, group in enumerate(groups):
+                        options = [str(item.get("id")) for item in group]
+                        wording = {str(item.get("id")): str(item.get("question") or "") for item in group}
+                        keep_choice[number] = st.radio(f"Group {number + 1}", options, format_func=wording.get,
+                                                       key=f"community_merge_{number}_{'-'.join(options)}")
+                        if st.button("Merge this group", key=f"community_merge_btn_{'-'.join(options)}"):
+                            merged.update({option: keep_choice[number] for option in options if option != keep_choice[number]})
+                            save_json("community_merged.json", merged, data_dir)
+                            st.rerun()
+                    if len(groups) > 1 and st.button(f"Merge all {len(groups)} groups", key="community_merge_all", type="primary"):
+                        for number, group in enumerate(groups):
+                            merged.update({str(item.get("id")): keep_choice[number] for item in group if str(item.get("id")) != keep_choice[number]})
+                        save_json("community_merged.json", merged, data_dir)
+                        st.rerun()
+            labels = {str(item.get("id")): f"{item.get('question', '')[:130]} · {item.get('language', 'English')}" for item in to_share}
+            # up to 50 questions waiting to be shared start selected; untick the ones you want to keep to yourself
+            selection_key = "community_question_selection_" + hashlib.sha1("|".join(sorted(labels)).encode()).hexdigest()[:10]
+            selected_ids = st.multiselect(f"Questions to share (up to {COMMUNITY_SHARE_LIMIT} at a time are selected; remove any you want to keep private)",
+                                          list(labels), default=list(labels)[:COMMUNITY_SHARE_LIMIT], format_func=labels.get,
+                                          max_selections=COMMUNITY_SHARE_LIMIT, key=selection_key) if labels else []
+            if len(labels) > COMMUNITY_SHARE_LIMIT:
+                st.caption(f"{len(labels) - len(selected_ids)} more question(s) are waiting; they will be selected after this share.")
+            selected = [item for item in to_share if str(item.get("id")) in set(selected_ids)]
+            if not configured:
+                st.warning("Sharing is not connected to the community server in this copy yet: the Supabase project URL and publishable key "
+                           "are missing from `data/community.json` (setup steps in `community/README.md`). Until then you can download the questions as a file.")
+                if selected:
+                    reviewed = st.checkbox("I checked these questions: no employer names, personal details or confidential wording.",
+                                           key="community_question_reviewed")
+                    try:
+                        st.download_button("Download the selected questions as a file", data=question_contribution_json(selected),
+                                           file_name="applypath-community-questions.json", mime="application/json",
+                                           disabled=not reviewed, key="community_question_download")
+                    except CommunityContributionError as exc:
+                        st.error(str(exc))
             else:
-                save_json("community_shared.json", sorted(shared_before | set(selected_ids)), data_dir)
-                st.success(f"Thank you! {result['shared']} question(s) sent for review" + (f", {result['already_known']} were already known" if result["already_known"] else "")
-                           + ". Once approved they reach everyone, and the next ApplyPath release includes them. Your answers stayed here.")
-        if community.is_configured() and get_col.button("⬇️ Get community questions", key="community_get", width="stretch",
-                                                        help="Adds questions other job seekers shared to your library, without answers. You answer them yourself."):
-            try:
-                added = community.add_to_library(community.fetch_questions(), data_dir)
-            except community.CommunityError as exc:
-                st.warning(str(exc))
-            else:
-                st.success(f"{added} new question(s) added to your library to answer." if added else "You already have every community question.")
-                if added:
-                    st.rerun()
-        st.caption("Shared questions are checked by the ApplyPath team before anyone else sees them.")
+                _community_get_section(community, data_dir)
+            st.caption("Shared questions are checked by the ApplyPath team before anyone else sees them.")
+        with button_slot:
+            st.markdown('<style>.st-key-community_share button{min-height:4rem;font-size:1.3rem;font-weight:700;border-radius:14px}'
+                        '.st-key-community_share button p{font-size:1.3rem}</style>', unsafe_allow_html=True)
+            if st.button(f"🌍 Share {len(selected)} question(s) with the community", type="primary", key="community_share", width="stretch",
+                         disabled=not (selected and configured),
+                         help=None if configured else "Not connected to the community server yet: open the details below."):
+                st.session_state.pop("community_dialog_reviewed", None)
+                _community_share_dialog(selected, shared_before, data_dir)
 
 
 def _answer_library_tab(jobs: list[dict] | None = None) -> None:
@@ -1463,6 +1661,7 @@ def _answer_library_tab(jobs: list[dict] | None = None) -> None:
         pass
     catalog = load_answer_catalog(data_dir)
     entries = catalog["answers"]
+    _community_questions_box(entries, data_dir)
     reusable_count = sum(bool(item.get("approved_for_reuse")) and bool(item.get("answer")) for item in entries)
     drafts = sum(bool(item.get("answer")) and not item.get("approved_for_reuse") for item in entries)
     unanswered = sum(not bool(item.get("answer")) for item in entries)
@@ -1560,7 +1759,6 @@ def _answer_library_tab(jobs: list[dict] | None = None) -> None:
                         st.rerun()
                     except ValueError as exc:
                         st.error(str(exc))
-    _community_questions_box(entries, data_dir)
     st.caption(f"Stored privately on this computer: {answer_catalog_path(data_dir)}. Answers never leave this computer.")
 
 
@@ -3534,6 +3732,33 @@ def _preview_job(job: dict) -> dict:
     return job
 
 
+def _early_reapply_prompt(job: dict, namespace: str) -> None:
+    """Applied less than six months ago: say so, and let you apply again anyway after you confirm."""
+    latest_applied = str(job.get("latest_applied_on") or "")
+    if not latest_applied:
+        return
+    if job.get("early_reapply_confirmed"):
+        st.info(f"You confirmed applying again although you applied on {latest_applied}. Go ahead; record the new application when you have sent it.")
+        return
+    if job.get("reapplication_open"):
+        return
+    st.warning(f"You applied to this role on {latest_applied}. The usual waiting time for the same employer, title and location ends on "
+               f"{job.get('reapply_after')}. Do you really want to apply again?")
+    confirm_early = st.checkbox(f"Yes, I really want to apply again now, although I applied on {latest_applied}",
+                                key=_stable_widget_key(f"{namespace}_early_reapply_ok", str(job["id"])))
+    if st.button("Allow applying again", key=_stable_widget_key(f"{namespace}_early_reapply", str(job["id"])),
+                 disabled=not confirm_early, type="primary",
+                 help="Unlocks this role for one more application: Mark as applied, the Application desk and the Terminal run accept it."):
+        connection = connect()
+        try:
+            with connection:
+                allow_early_reapply(connection, int(job["id"]))
+        finally:
+            connection.close()
+        st.toast("You can apply to this role again.")
+        st.rerun()
+
+
 def _job_visual_status(job: dict) -> dict | None:
     """Choose one accessible card tint. A star comes first (light orange), then recent application age, then duplication."""
     base = _job_visual_status_base(job)
@@ -3683,8 +3908,16 @@ def _render_job_card(job: dict, evidence: dict | None = None, *, namespace: str 
                         st.warning("Reactive Resume shows this role in an active hiring stage. It cannot be selected again until you close or resolve that application.")
                     elif application_match.get("date_unknown"):
                         st.warning("This role appears in your applications, but RxResume has no application date. It is held out of the pipeline until you review it.")
+                    elif application_match.get("kind") == "applied" and application_match.get("within_window"):
+                        st.warning(f"You applied to this role on {application_match.get('application_date')}. The usual waiting time ends on "
+                                   f"{application_match.get('reapply_after')}. Do you really want to apply again?")
+                        st.button("Yes, I want to apply again", key=f"reapply_ok_{key}", type="primary",
+                                  on_click=_confirm_discovery_reapply, args=(job,),
+                                  help="Unlocks this card: select it and add it to the pipeline, shortlist or Application desk as usual.")
                     else:
-                        st.warning("This role is already in your tracker or is still within the six-month reapplication window. It is shown for reference and cannot be selected from Discovery.")
+                        st.warning("This role is already in your tracker. It is shown for reference and cannot be selected from Discovery.")
+                elif application_match.get("reapply_confirmed"):
+                    st.info(f"You chose to apply again although you applied on {application_match.get('application_date')}. Select the card and add it as usual.")
                 elif application_match.get("kind") == "applied":
                     st.success(f"The six-month reapplication window is open. Previous application: {application_match.get('application_date')}.")
                 else:
@@ -3753,8 +3986,8 @@ def _render_job_card(job: dict, evidence: dict | None = None, *, namespace: str 
                 with (st.popover("Application history & six-month reapply window", width="stretch") if nested
                       else st.expander("Application history & six-month reapply window")):
                     latest_applied = str(job.get("latest_applied_on") or "")
-                    if latest_applied and not job.get("reapplication_open"):
-                        st.warning(f"Applied on {latest_applied}. You can record another application for this same employer, title, and location from {job.get('reapply_after')}.")
+                    if latest_applied and not job.get("reapplication_open") or job.get("early_reapply_confirmed"):
+                        _early_reapply_prompt(job, namespace)
                     elif latest_applied:
                         st.success(f"The six-month reapplication window is open. Last application: {latest_applied}.")
                     if job.get("application_history"):
@@ -3783,7 +4016,7 @@ def _render_job_card(job: dict, evidence: dict | None = None, *, namespace: str 
                             reapply_after = str(job.get("reapply_after") or "")
                             if not user_confirmed:
                                 st.error("Confirm that you submitted it on the employer’s website before saving.")
-                            elif reapply_after and applied_on.isoformat() < reapply_after:
+                            elif reapply_after and applied_on.isoformat() < reapply_after and not job.get("early_reapply_confirmed"):
                                 st.error(f"This posting is within the six-month reapply window. The next eligible date is {reapply_after}.")
                             else:
                                 connection = connect()
@@ -4244,7 +4477,13 @@ def _rxresume_news_sync() -> dict:
     news: dict = {"new": [], "rejected": [], "other": [], "unlinked": 0, "error": ""}
     snapshot = get_rxresume_application_snapshot(force_refresh=True)
     if snapshot.get("error"):
-        news["error"] = str(snapshot["error"])
+        error = str(snapshot["error"])
+        if "HTTP 401" in error or "HTTP 403" in error:
+            error = ("Reactive Resume did not accept your API key (it may have expired, been deleted, or lack access to Applications). "
+                     "In Reactive Resume open Settings → Developer → API keys, create a new key, replace RXRESUME_API_KEY in the .env file "
+                     "in the ApplyPath folder and restart ApplyPath. If reading still fails, also add a Full access key named "
+                     "`ApplyPath job tracking` as RXRESUME_WRITE_API_KEY: ApplyPath then uses it to read your Applications.")
+        news["error"] = error
         return news
     data_dir = database_path().parent
     known_ids = imported_application_ids(data_dir)
@@ -4817,8 +5056,15 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict], later_en
         st.caption("Paste or type several original employer posting links into the table. Python opens only those public pages, checks robots.txt, blocks private network addresses, and does not sign in or scrape Google result pages. After your consent, the selected AI provider extracts job fields from the page text; results appear as selectable discovery cards and are not saved until you choose Add to pipeline or Shortlist.")
         st.markdown("### Add several job links")
         initial_link_rows = [{"Posting URL": ""} for _ in range(5)]
+        # The table's starting data must stay the same while you edit: when it changes between reruns, Streamlit
+        # rebuilds the table and the link you just pasted disappears. So it changes only when the table is built
+        # fresh (first visit, or coming back from another page), and then starts from the links you had.
+        if "ai_job_link_table_editor" not in st.session_state or "ai_job_link_table_base" not in st.session_state:
+            saved_rows = [row for row in st.session_state.get("ai_job_link_table_rows", []) or []
+                          if isinstance(row, dict) and str(row.get("Posting URL") or "").strip()]
+            st.session_state["ai_job_link_table_base"] = (saved_rows + initial_link_rows)[:max(5, len(saved_rows) + 2)]
         edited_link_table = st.data_editor(
-            st.session_state.get("ai_job_link_table_rows", initial_link_rows),
+            st.session_state["ai_job_link_table_base"],
             key="ai_job_link_table_editor",
             num_rows="dynamic",
             hide_index=True,
@@ -5222,15 +5468,15 @@ def _application_desk_page(jobs: list[dict], hidden_duplicates: list[dict] | Non
     _page_hero(
         "Apply · from shortlist to submitted",
         "Application desk",
-        "Everything you are applying to, in one place. The Board shows every role by stage: select several and move them together. "
-        "Prepare & apply takes one role (or a batch for Claude Code), creates its CV and letter from your own facts, "
-        "and opens the employer's form for you to check and send.",
+        "Everything you are applying to, in one place. Prepare & apply takes one role (or a batch for Claude Code), creates its CV "
+        "and letter from your own facts, and opens the employer's form for you to check and send. The Board tab gives the overview: "
+        "every role by stage, and you can move several together.",
     )
-    board_tab, prepare_tab = st.tabs(["🛤️ Board · every role by stage", "📝 Prepare & apply"])
-    with board_tab:
-        _pipeline_board_tab(jobs, hidden_duplicates)
+    prepare_tab, board_tab = st.tabs(["📝 Prepare & apply", "🛤️ Board · overview of every role by stage"])
     with prepare_tab:
         _application_desk_tab(jobs)
+    with board_tab:
+        _pipeline_board_tab(jobs, hidden_duplicates)
 
 
 def _pipeline_board_tab(jobs: list[dict], hidden_duplicates: list[dict] | None = None) -> None:
@@ -5284,8 +5530,10 @@ def _pipeline_board_tab(jobs: list[dict], hidden_duplicates: list[dict] | None =
     _render_hidden_duplicate_list(hidden_duplicates or [], "pipeline")
 
 
+RX_RECENT_CLUSTER = "📱 From Reactive Resume · 7 days"
 JOB_OVERVIEW_CLUSTERS = (
     ("All positions", None),
+    (RX_RECENT_CLUSTER, set()),
     ("Discovery", {"discovered", "reviewing"}),
     ("Saved for later", set()),
     ("Shortlist", {"shortlisted"}),
@@ -5324,10 +5572,16 @@ def _job_overview_tab(jobs: list[dict]) -> None:
     st.caption("Color key: ⭐🟧 starred (always on top) · 🟩 applied in the last 2 months · 🟥 applied 2 to <6 months ago · 🟨 possible duplicate · 🟦 in your pipeline and not yet applied. Stars come first, then recent application colors, then duplicate highlighting.")
 
     parked_overview = saved_for_later.parked_ids()
+    recent_rx = recent_rxresume_imports()
+    if recent_rx:
+        st.info(f"📱 {len(recent_rx)} role(s) came in from Reactive Resume in the last 7 days. They are marked in the Imported column "
+                f"with the date and time, and listed together under “{RX_RECENT_CLUSTER}”.")
 
     def in_cluster(job: dict, label: str, statuses: set | None) -> bool:
         # a role saved for later sits only in "Saved for later" (and All positions), never in its old stage's list
         parked = int(job["id"]) in parked_overview
+        if label == RX_RECENT_CLUSTER:  # an extra view: these roles also stay in their stage's list
+            return int(job["id"]) in recent_rx
         if label == "Saved for later":
             return parked
         return statuses is None or (job.get("status") in statuses and not parked)
@@ -5362,10 +5616,11 @@ def _job_overview_tab(jobs: list[dict]) -> None:
                     "Position": str(job.get("title") or "Role not listed"),
                     "Company": str(job.get("company") or "Company not listed"),
                     "Location": str(job.get("location") or ""),
-                    "Cluster": label if statuses is not None else ("Saved for later" if int(job["id"]) in parked_overview else _job_cluster_label(job)),
+                    "Cluster": _job_cluster_label(job) if label == RX_RECENT_CLUSTER else label if statuses is not None else ("Saved for later" if int(job["id"]) in parked_overview else _job_cluster_label(job)),
                     "Current state": ("🅿️ Saved for later · " if int(job["id"]) in parked_overview else "")
                                      + STATUS_LABELS.get(str(job.get("status") or ""), str(job.get("status") or "Unknown")),
                     "Visual signal": f"{visual_status['symbol']} {visual_status['label']}" if visual_status else "",
+                    "Imported": ("📱 " + import_label(recent_rx[int(job["id"])]).removeprefix("Imported from ")) if int(job["id"]) in recent_rx else "",
                     "Updated": str(job.get("status_updated_at") or "")[:10],
                     "Last applied": str(job.get("latest_applied_on") or "Not recorded"),
                     "Listing": "Hidden duplicate" if job.get("duplicate_of_job_id") else "Current",
@@ -5383,7 +5638,7 @@ def _job_overview_tab(jobs: list[dict]) -> None:
                 width="stretch",
                 num_rows="fixed",
                 row_height=42,
-                column_order=["Select", "Score", "Position", "Company", "Location", "Cluster", "Current state", "Visual signal", "Updated", "Last applied", "Listing", "RxResume", "Posting"],
+                column_order=["Select", "Score", "Position", "Company", "Location", "Cluster", "Current state", "Imported", "Visual signal", "Updated", "Last applied", "Listing", "RxResume", "Posting"],
                 column_config={
                     "Select": st.column_config.CheckboxColumn("Select"),
                     "Score": st.column_config.ProgressColumn("Score", min_value=0, max_value=100, format="%d", width="small"),
@@ -5393,6 +5648,8 @@ def _job_overview_tab(jobs: list[dict]) -> None:
                     "Cluster": st.column_config.TextColumn("Cluster", disabled=True, width="small"),
                     "Current state": st.column_config.TextColumn("Current state", disabled=True, width="medium"),
                     "Visual signal": st.column_config.TextColumn("Color signal", disabled=True, width="large"),
+                    "Imported": st.column_config.TextColumn("Imported", disabled=True, width="medium",
+                                                            help="Roles brought in from Reactive Resume in the last 7 days, with the import date and time."),
                     "Updated": st.column_config.TextColumn("Updated", disabled=True, width="small"),
                     "Last applied": st.column_config.TextColumn("Last applied", disabled=True, width="small"),
                     "Listing": st.column_config.TextColumn("Listing", disabled=True, width="small"),
@@ -5567,6 +5824,7 @@ def _application_desk_tab(jobs: list[dict]) -> None:
     job = picked[0]
     job_id = int(job["id"])
     desk_ctx = SimpleNamespace(project_root=PROJECT_ROOT, search_keywords=_search_keywords)
+    _early_reapply_prompt(job, "desk")
     web_pages.desk_integrity_and_rank(desk_ctx, job)
     st.markdown("### Prepare with AI")
     st.caption("Generate a private job-specific brief first. The brief includes the posting and only your approved Answer library entries for this language. Any uncovered application question must be recorded for review before the application can proceed.")
@@ -6238,6 +6496,7 @@ def main() -> None:
         search_keywords=_search_keywords,
         render_cards=_match_cards_view,
         render_guide=_workflow_guide_tab,
+        nav_sections=NAV_SECTIONS,
     )
 
     web_pages.usage_header(ctx)

@@ -22,6 +22,7 @@ import streamlit as st
 from application_autopilot import ui_theme as ui
 from application_autopilot.application_profile import load_application_profile
 from application_autopilot.ats_check import ats_report, extract_pdf_text
+from application_autopilot.application_insights import import_label, recent_rxresume_imports
 from application_autopilot.db import connect, database_path
 from application_autopilot.fit_ranking import DEFAULT_WEIGHTS, DIMENSION_LABELS, load_ranking_preferences, rank_job, save_ranking_preferences
 from application_autopilot.search_preferences import default_excluded_job_types
@@ -498,6 +499,59 @@ def rxresume_invite_card() -> None:
         st.link_button("Create a free Reactive Resume account", "https://rxresu.me")
 
 
+SECTION_GUIDE = {
+    "Find": "Search job boards, score every role and decide what is worth your time.",
+    "Apply": "Prepare a tailored CV and letter, apply on the employer's site and keep in touch afterwards.",
+    "Grow": "See how your search is going and which skills employers ask for.",
+    "Setup": "Tell ApplyPath who you are, what to look for and which services to use. Do this once, adjust any time.",
+}
+PAGE_GUIDE = {
+    "Command center": "Your day at a glance and links to everything.",
+    "Discover jobs": "Search job boards by job family, sync roles from Reactive Resume and keep a list of roles saved for later.",
+    "Rank & shortlist": "Every role scored 0 to 100 with reasons; shortlist, drop or save roles for later.",
+    "Job overview": "Every role in one table, grouped by stage, including recent Reactive Resume imports.",
+    "Application desk": "Prepare and apply role by role, with a board of every role by stage.",
+    "Apply now": "Roles with a reviewed CV and letter, ready to send.",
+    "Answer library": "Your saved answers to application questions, and sharing questions with the community.",
+    "Follow-ups": "Follow-up drafts for silent applications, thank-you notes and the interview calendar.",
+    "Interview prep": "Likely questions for each role, matched to your STAR stories.",
+    "Applications & insights": "What happened to your applications, including your Reactive Resume tracker.",
+    "Reports & salary": "Charts of your search and salary benchmarks to compare offers.",
+    "Skill intelligence": "Which skills postings ask for most, and where your CV has gaps.",
+    "Positioning": "Your two career angles (primary and adjacent): target titles, base CV and how each role is pitched.",
+    "Candidate profile": "The CV facts and skills ApplyPath uses to match you to roles. Check them once.",
+    "Sources & settings": "Where to search, keywords, company boards, job types to skip and app updates.",
+    "Connections": "Choose your AI (Claude Code, Ollama or another provider), add Reactive Resume keys and run the setup check.",
+    "System & sync": "Health of your local workspace, AI on this computer and the Reactive Resume tracker sync.",
+}
+
+
+def section_hub(ctx) -> None:
+    """Command center: links to every section, with the Setup pages explained one by one."""
+    sections = getattr(ctx, "nav_sections", None)
+    if not sections:
+        return
+    st.markdown("### Where to go")
+    work = [(name, pages) for name, pages in sections if name in {"Find", "Apply", "Grow"}]
+    columns = st.columns(len(work))
+    for column, (section, pages) in zip(columns, work):
+        with column, st.container(border=True):
+            st.markdown(f"#### {section}")
+            st.caption(SECTION_GUIDE.get(section, ""))
+            for name, icon in pages:
+                st.button(f"{icon}  {name}", key=f"hub_{section}_{name}", on_click=ctx.navigate, args=(name,),
+                          help=PAGE_GUIDE.get(name), width="stretch")
+    setup = next((pages for name, pages in sections if name == "Setup"), ())
+    if setup:
+        with st.container(border=True):
+            st.markdown("#### Setup")
+            st.caption(SECTION_GUIDE["Setup"])
+            for name, icon in setup:
+                text_col, button_col = st.columns([3, 1], vertical_alignment="center")
+                text_col.markdown(f"**{icon} {name}** · {PAGE_GUIDE.get(name, '')}")
+                button_col.button(f"Open {name}", key=f"hub_Setup_{name}", on_click=ctx.navigate, args=(name,), width="stretch")
+
+
 def command_center(ctx, jobs: list[dict], hidden_duplicate_count: int, rx_snapshot: dict) -> None:
     now = datetime.now()
     greeting = "Good morning" if now.hour < 12 else "Good afternoon" if now.hour < 18 else "Good evening"
@@ -518,6 +572,7 @@ def command_center(ctx, jobs: list[dict], hidden_duplicate_count: int, rx_snapsh
         "Everything that needs your attention today, ranked by what moves your search forward. All numbers come from your local inventory.",
         stats=[(str(len(active)), "active roles"), (str(to_review), "to review"), (str(applied_30), "applied · 30 days"), (str(len(due)), "follow-ups due")],
     )
+    section_hub(ctx)
     if getattr(ctx, "render_guide", None):
         with st.expander("📘 How ApplyPath works · the full process in plain language",
                          expanded=bool(st.session_state.pop("open_how_it_works", False))):
@@ -708,7 +763,24 @@ def rank_and_triage(ctx, jobs: list[dict], hidden_duplicates: list[dict] | None 
     hide_vetoed = controls[2].toggle("Hide vetoed", value=False, key="rank_hide_vetoed")
     deadlines_only = controls[3].toggle("Deadlines ≤ 7d", value=False, key="rank_deadlines_only")
 
-    rows = ranked(ctx, jobs, set(selected_statuses) if selected_statuses else None)
+    recent_rx = recent_rxresume_imports()
+    include_rx = False
+    if recent_rx:
+        include_rx = st.toggle(
+            f"📱 Include the {len(recent_rx)} role(s) imported from Reactive Resume in the last 7 days, whatever their stage",
+            value=True, key="rank_include_rx",
+            help="Roles you added or updated in Reactive Resume (for example on your phone) and brought in with Sync now on Discover jobs.",
+        )
+    wanted = set(selected_statuses) if selected_statuses else None
+    rows = ranked(ctx, [job for job in jobs if wanted is None or job.get("status") in wanted or (include_rx and int(job.get("id") or 0) in recent_rx)])
+    if include_rx:
+        rx_rows = [job for job, _ in rows if int(job.get("id") or 0) in recent_rx]
+        with st.expander(f"📱 New from Reactive Resume · {len(rx_rows)} role(s) imported in the last 7 days", expanded=False):
+            for job in sorted(rx_rows, key=lambda item: recent_rx[int(item["id"])], reverse=True):
+                st.markdown(f"**{ui.esc(job.get('title') or 'Role not listed')}** · {ui.esc(job.get('company') or 'Company not listed')} "
+                            + ui.pill(_status(ctx, job), "grey") + ui.pill(import_label(recent_rx[int(job['id'])]), "violet", "📱"),
+                            unsafe_allow_html=True)
+            st.caption("They are marked 📱 in the list below, with the date and time they were imported.")
     positioning = load_positioning()
     overrides = load_job_angles()
     _angle_explainer(ctx, positioning)
@@ -756,6 +828,7 @@ def rank_and_triage(ctx, jobs: list[dict], hidden_duplicates: list[dict] | None 
                 "Company": str(job.get("company") or ""),
                 "Where": result["location_label"],
                 "Stage": _status(ctx, job),
+                "Imported": ("📱 " + import_label(recent_rx[int(job["id"])]).removeprefix("Imported from ")) if int(job["id"]) in recent_rx else "",
                 "Strengths": ", ".join(result["strengths"][:5]),
                 "Gaps": ", ".join(result["gaps"][:5]),
                 "Flags": " · ".join(result["vetoes"] + result["flags"])[:200],

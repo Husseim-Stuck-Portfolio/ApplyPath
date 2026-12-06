@@ -50,7 +50,8 @@ def configuration() -> tuple[str, str]:
     key = (os.environ.get("APPLYPATH_COMMUNITY_KEY") or str(stored.get("publishable_key") or "")).strip()
     if url:
         parsed = urlsplit(url)
-        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        local_test = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"}  # a local Supabase for development
+        if (parsed.scheme != "https" and not local_test) or not parsed.hostname or parsed.username or parsed.password:
             return "", ""
     return url, key
 
@@ -86,7 +87,7 @@ def _request(method: str, path: str, body=None, extra_headers: dict | None = Non
 
 def share_questions(entries: list[dict]) -> dict:
     """Send the selected questions (wording, language, category only). Returns counts."""
-    payload = build_question_contribution(entries)["questions"]
+    payload = [question for start in range(0, len(entries), 50) for question in build_question_contribution(entries[start:start + 50])["questions"]]
     result = {"shared": 0, "already_known": 0}
     for question in payload:
         status, body = _request("POST", TABLE, {"text": question["text"], "language": question["language"], "category": question["category"]},
@@ -138,6 +139,59 @@ def add_to_library(questions: list[dict], data_dir=None) -> int:
             known.add(str(entry.get("id")))
             added += 1
     return added
+
+
+CHECK_FILE = "community_check.json"
+CHECK_EVERY_DAYS = 7
+
+
+def new_questions(questions: list[dict], data_dir=None) -> list[dict]:
+    """Community questions whose wording (in that language) is not in the private library yet."""
+    from application_autopilot.application_answers import load_answer_catalog, normalize_answer_language, normalize_question
+
+    known = set()
+    for item in load_answer_catalog(data_dir)["answers"]:
+        language = normalize_answer_language(item.get("language"))
+        for text in [item.get("question"), *(item.get("aliases") or [])]:
+            known.add((normalize_question(text), language))
+    return [row for row in questions
+            if (normalize_question(row.get("text")), normalize_answer_language(row.get("language"))) not in known]
+
+
+def weekly_check(data_dir=None, force: bool = False) -> dict:
+    """How many approved community questions are not in the library yet. Asks the server at most once a week
+    (or when forced); otherwise returns the stored result. Never raises: errors are returned in the result."""
+    from datetime import datetime, timedelta, timezone
+
+    from application_autopilot.private_store import load_json, save_json
+
+    stored = load_json(CHECK_FILE, {}, data_dir) or {}
+    now = datetime.now(timezone.utc)
+    try:
+        last = datetime.fromisoformat(str(stored.get("checked_at") or ""))
+    except ValueError:
+        last = None
+    if not is_configured():
+        return {"configured": False, "new": 0, "checked_at": "", "error": ""}
+    if not force and last and now - last < timedelta(days=CHECK_EVERY_DAYS):
+        # the library may have changed since (questions added): keep the stored count, never above it
+        return {"configured": True, "new": int(stored.get("new") or 0), "checked_at": stored["checked_at"], "error": ""}
+    try:
+        count = len(new_questions(fetch_questions(), data_dir))
+    except CommunityError as exc:
+        return {"configured": True, "new": int(stored.get("new") or 0), "checked_at": str(stored.get("checked_at") or ""), "error": str(exc)}
+    result = {"checked_at": now.isoformat(timespec="seconds"), "new": count}
+    save_json(CHECK_FILE, result, data_dir)
+    return {"configured": True, **result, "error": ""}
+
+
+def reset_check(data_dir=None) -> None:
+    """After the community's questions were added: nothing is waiting until the next weekly check."""
+    from datetime import datetime, timezone
+
+    from application_autopilot.private_store import save_json
+
+    save_json(CHECK_FILE, {"checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "new": 0}, data_dir)
 
 
 def add_bundled_questions(data_dir=None) -> int:

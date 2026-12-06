@@ -85,6 +85,28 @@ class CommunityQuestionTests(unittest.TestCase):
         self.assertEqual(entry["answer"], "")
         self.assertFalse(entry["approved_for_reuse"])
 
+    def test_weekly_check_counts_questions_not_in_the_library_and_waits_a_week(self):
+        rows = [{"id": 1, "text": "Why this role?", "language": "en", "category": "Motivation"},
+                {"id": 2, "text": "Wie hoch ist Ihre Gehaltsvorstellung?", "language": "de", "category": "Salary"}]
+        calls = []
+
+        def fake_urlopen(request, timeout=None):
+            calls.append(request.full_url)
+            return FakeResponse(200, json.dumps(rows).encode())
+
+        with mock.patch.object(community, "urlopen", fake_urlopen):
+            first = community.weekly_check(self.directory.name)
+            again = community.weekly_check(self.directory.name)
+            self.assertEqual(first["new"], 2)
+            self.assertEqual(again["new"], 2)
+            self.assertEqual(len(calls), 1)  # second call within the week uses the stored result
+            community.add_to_library(rows[:1], self.directory.name)
+            forced = community.weekly_check(self.directory.name, force=True)
+        self.assertEqual(forced["new"], 1)
+        self.assertEqual(len(calls), 2)
+        community.reset_check(self.directory.name)
+        self.assertEqual(community.weekly_check(self.directory.name)["new"], 0)
+
     def test_weekly_job_merges_new_approved_questions_without_duplicates(self):
         existing = {"schema_version": 1, "questions": [{"id": "community-1", "text": "Why us?", "language": "English",
                                                          "category": "Other", "source": "community", "aliases": []}]}

@@ -94,6 +94,10 @@ CREATE TABLE IF NOT EXISTS job_deduplications (
     reason TEXT NOT NULL DEFAULT 'same employer, title and location',
     CHECK (duplicate_job_id <> kept_job_id)
 );
+CREATE TABLE IF NOT EXISTS reapply_overrides (
+    job_id INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+    confirmed_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_jobs_status_seen ON jobs(status, last_seen_at DESC);
 CREATE INDEX IF NOT EXISTS idx_job_sources_job_id ON job_sources(job_id);
 CREATE INDEX IF NOT EXISTS idx_activity_events_created ON activity_events(created_at DESC);
@@ -322,6 +326,25 @@ def list_activity(connection: sqlite3.Connection, limit: int = 50) -> list[sqlit
     ).fetchall()
 
 
+def allow_early_reapply(connection: sqlite3.Connection, job_id: int) -> None:
+    """You confirmed that you want to apply to this role again although your last application is under six months old.
+    Valid for the next application of this role only."""
+    connection.execute(
+        "INSERT INTO reapply_overrides (job_id, confirmed_at) VALUES (?, ?) ON CONFLICT(job_id) DO UPDATE SET confirmed_at = excluded.confirmed_at",
+        (int(job_id), now_utc()),
+    )
+    log_activity(connection, "Early re-application confirmed", source="dashboard", outcome="completed", result_count=1,
+                 detail=f"Job #{int(job_id)} · applying again within six months, confirmed by you")
+
+
+def early_reapply_allowed(connection: sqlite3.Connection, job_id: int) -> bool:
+    return connection.execute("SELECT 1 FROM reapply_overrides WHERE job_id = ?", (int(job_id),)).fetchone() is not None
+
+
+def early_reapply_ids(connection: sqlite3.Connection) -> set[int]:
+    return {int(row[0]) for row in connection.execute("SELECT job_id FROM reapply_overrides")}
+
+
 def _validate_application_spacing(connection: sqlite3.Connection, job: dict, applied_day: date) -> None:
     rows = connection.execute(
         """SELECT h.applied_on, j.company, j.title, j.location
@@ -336,6 +359,8 @@ def _validate_application_spacing(connection: sqlite3.Connection, job: dict, app
         if existing_day == applied_day:
             raise ValueError("An application for this same position is already recorded for that date.")
 
+    if job.get("id") is not None and early_reapply_allowed(connection, int(job["id"])):
+        return  # you confirmed applying again within six months
     timeline = sorted([*prior_dates, applied_day])
     for earlier, later in zip(timeline, timeline[1:]):
         next_eligible_day = add_months(earlier, 6)
@@ -385,6 +410,7 @@ def record_application(
     )
     if not cursor.rowcount:
         return False
+    connection.execute("DELETE FROM reapply_overrides WHERE job_id = ?", (int(job_id),))  # an early re-application uses it up
 
     next_status = "submitted_verified" if confirmed or reference else "submission_unknown"
     # Stamp the status on the application day: connect() backfills history from status_updated_at, and a backdated
