@@ -764,7 +764,7 @@ def rank_and_triage(ctx, jobs: list[dict]) -> None:
                 st.toast(f"Updated {updated} role(s).")
                 st.rerun()
         if actions[4].button("🅿️ Save for later", key="rank_action_later", disabled=not picked, width="stretch",
-                             help="Out of every working list without deciding; they wait under Find → Saved for later."):
+                             help="Out of every working list without deciding; they wait under Discover jobs → Saved for later."):
             from application_autopilot import saved_for_later
 
             added = saved_for_later.park([int(job["id"]) for job in picked], reason="Rank & triage")

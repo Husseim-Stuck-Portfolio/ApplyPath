@@ -2402,20 +2402,16 @@ def _sources_settings_tab() -> None:
 
 
 def _saved_for_later_tab(all_jobs: list[dict], entries: dict[str, dict]) -> None:
-    """Find → Saved for later: postings you parked, to decide on later."""
-    _page_hero(
-        "Find · decide later",
-        "Saved for later",
-        "Postings you found but are not ready to decide on. They stay in your local database, so duplicate checks still know them, "
-        "but they are kept out of Discover, Rank & triage, Match, Pipeline and Apply now until you bring them back.",
-    )
+    """Discover jobs → Saved for later: postings you parked, to decide on later."""
+    st.caption("Postings you found but are not ready to decide on. They stay in your local database, so duplicate checks still know them, "
+               "but they are taken out of every other list (New, Shortlist, Pipeline, Apply now…) until you bring them back.")
     by_id = {int(job["id"]): job for job in all_jobs}
     rows = [(by_id[int(key)], entry) for key, entry in entries.items() if int(key) in by_id]
     missing = [key for key in entries if int(key) not in by_id]
     if missing:
         saved_for_later.unpark([int(key) for key in missing])
     if not rows:
-        st.info("Nothing saved for later. In Discover jobs (Python scan results) or on any selection of roles, use 🅿️ Save for later.")
+        st.info("Nothing saved for later. In the search results below or on any selection of roles, use 🅿️ Save for later.")
         return
     rank_ctx = SimpleNamespace(project_root=PROJECT_ROOT, search_keywords=_search_keywords)
     due_ids = saved_for_later.due(entries)
@@ -2464,8 +2460,9 @@ def _saved_for_later_tab(all_jobs: list[dict], entries: dict[str, dict]) -> None
                 note = st.text_area("Note", value=str(entry.get("note") or ""), key=f"later_note_{job_id}", height=70, placeholder="Why you saved it, what to check")
                 if st.button("Save note & reminder", key=f"later_save_{job_id}"):
                     saved_for_later.update(job_id, note=note, revisit_on=when.isoformat() if when else "")
+                    st.session_state["open_saved_for_later"] = True
                     st.rerun()
-                with st.expander("Posting text"):
+                if st.toggle("Show posting text", key=f"later_text_{job_id}"):
                     st.write(str(job.get("description_text") or "No description saved.")[:3000])
     chosen = [job for job, _ in rows if st.session_state.get(selection_keys[int(job["id"])])]
     st.markdown(f"#### {len(chosen)} selected")
@@ -2478,6 +2475,7 @@ def _saved_for_later_tab(all_jobs: list[dict], entries: dict[str, dict]) -> None
         saved_for_later.unpark(ids)
         for job_id in ids:
             st.session_state.pop(selection_keys[job_id], None)
+        st.session_state["open_saved_for_later"] = True
         st.success(f"{label} {len(ids)} posting(s).")
         st.rerun()
 
@@ -3956,7 +3954,7 @@ def _render_integration_actions(selected_jobs: list[dict], namespace: str) -> No
             st.rerun()
 
     if st.button(f"🅿️ Save {len(selected_jobs)} for later", key=f"{namespace}_save_for_later", width="stretch",
-                 help="Takes them out of every working list without deciding; they wait under Find → Saved for later."):
+                 help="Takes them out of every working list without deciding; they wait under Discover jobs → Saved for later."):
         applied = [job for job in selected_jobs if job.get("status") in APPLIED_STAGES]
         keep = [int(job["id"]) for job in selected_jobs if job not in applied]
         added = saved_for_later.park(keep, reason=f"Batch · {namespace}")
@@ -4221,7 +4219,176 @@ def _run_python_scan(
     return list(merged.values())
 
 
-def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
+def _rxresume_news_sync() -> dict:
+    """Bring Reactive Resume into ApplyPath: import roles added there (e.g. on your phone) and apply stage changes."""
+    from application_autopilot import tracker_pull
+
+    news: dict = {"new": [], "rejected": [], "other": [], "unlinked": 0, "error": ""}
+    snapshot = get_rxresume_application_snapshot(force_refresh=True)
+    if snapshot.get("error"):
+        news["error"] = str(snapshot["error"])
+        return news
+    data_dir = database_path().parent
+    known_ids = imported_application_ids(data_dir)
+    connection = connect()
+    try:
+        local_urls = {str(row[0]) for row in connection.execute("SELECT canonical_url FROM jobs")}
+    finally:
+        connection.close()
+    to_import, brand_new = [], []
+    for item in snapshot.get("applications", []):
+        if str(item.get("id") or "") in known_ids:
+            continue
+        try:
+            canonical = canonicalize_url(str(item.get("sourceUrl") or "").strip())
+        except ValueError:
+            news["unlinked"] += 1
+            continue
+        to_import.append(item)
+        if canonical not in local_urls:
+            brand_new.append(item)
+    if to_import:
+        import_linked_applications(to_import, data_dir)
+    news["new"] = [{"title": str(item.get("role") or "Role not listed"), "company": str(item.get("company") or ""),
+                    "stage": str(item.get("status") or "")} for item in brand_new]
+    outcome = tracker_pull.pull()
+    if not outcome.get("ok"):
+        news["error"] = str(outcome.get("error") or "")
+    for change in outcome.get("changes", []):
+        target = news["rejected"] if str(change.get("change", "")).startswith("Rejected") else news["other"]
+        target.append(change)
+    _log_event("Synced with Reactive Resume", source="Reactive Resume", outcome="failed" if news["error"] else "completed",
+               result_count=len(news["new"]) + len(news["rejected"]) + len(news["other"]))
+    return news
+
+
+def _rxresume_phone_sync_panel() -> None:
+    """Discover jobs: one button that brings in what you changed in Reactive Resume (e.g. on your phone)."""
+    with st.container(border=True):
+        if not (os.environ.get("RXRESUME_API_KEY") or os.environ.get("RXRESUME_WRITE_API_KEY")):
+            st.markdown("#### 📱 Sync with Reactive Resume")
+            st.caption("Updated your applications on your phone? With a free Reactive Resume account you can mark new applications and "
+                       "rejections on the go and bring them in here with one click. Set it up from the Command center.")
+            st.link_button("Create a free Reactive Resume account", "https://rxresu.me")
+            return
+        title_col, button_col = st.columns([3, 1], vertical_alignment="center")
+        title_col.markdown("#### 📱 Sync with Reactive Resume")
+        title_col.caption("Brings in roles you added in Reactive Resume (for example on your phone) and the stages you changed there: "
+                          "rejections, interviews, offers. Reads only; nothing in Reactive Resume is changed.")
+        if button_col.button("🔄 Sync now", type="primary", key="discover_rx_sync", width="stretch"):
+            with st.spinner("Reading Reactive Resume…"):
+                st.session_state["discover_rx_news"] = _rxresume_news_sync()
+            st.rerun()
+        news = st.session_state.get("discover_rx_news")
+        if not news:
+            return
+        if news["error"]:
+            st.error("Sync did not finish: " + news["error"])
+        if not (news["new"] or news["rejected"] or news["other"]) and not news["error"]:
+            st.success("You are up to date. Nothing new in Reactive Resume since the last sync.")
+        if news["new"]:
+            st.markdown(f"**🆕 {len(news['new'])} new role(s) from Reactive Resume**")
+            for item in news["new"]:
+                st.markdown(f"- 🆕 **{html_lib.escape(item['title'])}** · {html_lib.escape(item['company'])}"
+                            + (f" · {html_lib.escape(item['stage'])}" if item["stage"] else ""))
+        if news["rejected"]:
+            st.markdown(f"**🟥 {len(news['rejected'])} rejection(s)**")
+            for item in news["rejected"]:
+                st.markdown(f"- 🟥 **{html_lib.escape(str(item.get('title') or ''))}** · {html_lib.escape(str(item.get('company') or ''))}")
+        if news["other"]:
+            st.markdown(f"**🔄 {len(news['other'])} other update(s)**")
+            for item in news["other"]:
+                st.markdown(f"- {html_lib.escape(str(item.get('title') or ''))} · {html_lib.escape(str(item.get('company') or ''))}: "
+                            f"{html_lib.escape(str(item.get('change') or ''))}")
+        if news["unlinked"]:
+            st.caption(f"{news['unlinked']} Reactive Resume entr(ies) have no posting link, so they were not imported automatically. "
+                       "Add them from Applications & insights.")
+
+
+def _apply_family_selection(settings: dict, previous_families: list[str], selected_families: list[str], old_terms: set[str]) -> None:
+    """Add the titles of newly chosen families to the search phrases and drop those of families taken away."""
+    new_terms = set(family_terms(selected_families))
+    saved_terms = settings.get("selected_search_phrases")
+    if not isinstance(saved_terms, list):
+        saved_terms = _search_keywords()
+    selected_terms_casefold = {str(item).casefold() for item in saved_terms}
+    selected_terms_casefold.update(item.casefold() for item in new_terms - old_terms)
+    base_terms = {item.casefold() for item in [*_built_in_search_keywords(), *settings.get("custom_keywords", [])]}
+    retained_family_terms = {item.casefold() for item in new_terms}
+    for removed in old_terms - new_terms:
+        if removed.casefold() not in base_terms and removed.casefold() not in retained_family_terms:
+            selected_terms_casefold.discard(removed.casefold())
+    settings["selected_role_families"] = list(selected_families)
+    settings["selected_search_phrases"] = [
+        item for item in dict.fromkeys([*_search_keywords(), *family_terms(selected_families)])
+        if item.casefold() in selected_terms_casefold
+    ]
+    _save_local_settings(settings)
+
+
+def _role_families_editor(settings: dict) -> None:
+    """Discover jobs: choose job families, write your own, and remove the ones you do not need."""
+    from application_autopilot.search_preferences import add_custom_family, hidden_builtin_families, remove_family, restore_builtin_families
+
+    families = load_role_families()
+    family_by_id = {str(item["id"]): item for item in families}
+    previous_families = [item for item in settings.get("selected_role_families", []) if item in family_by_id]
+    label = f"👥 Job families · {len(previous_families)} in your search" if previous_families else "👥 Job families · pick the kinds of roles you want"
+    with st.expander(label, expanded=False):
+        st.caption("A **job family** is a group of job titles that describe the same kind of work, in several languages. "
+                   "Pick one and all its titles are added to your search, so you don't have to type every variant yourself. "
+                   "For example *Data Analytics* covers Data Analyst, Reporting Analyst, Datenanalyst and Analyste de données.")
+        selected_families = st.multiselect(
+            "Job families in my search",
+            options=list(family_by_id),
+            default=previous_families,
+            format_func=lambda family_id: str(family_by_id[family_id].get("name") or family_id),
+            key="discovery_role_families",
+            placeholder="Choose one or more job families",
+        )
+        st.markdown("**Your job families** · press ✕ to remove one")
+        for family in families:
+            family_id = str(family["id"])
+            name_col, remove_col = st.columns([0.93, 0.07], vertical_alignment="center")
+            name_col.markdown(
+                f"**{html_lib.escape(str(family.get('name') or family_id))}**" + (" · *yours*" if family.get("custom") else "")
+                + (f" — {html_lib.escape(str(family.get('description')))}" if family.get("description") else "")
+                + f"<br><span class='autopilot-card-meta'>{html_lib.escape(', '.join(family.get('terms', [])[:14]))}"
+                + (" …" if len(family.get("terms", [])) > 14 else "") + "</span>",
+                unsafe_allow_html=True,
+            )
+            if remove_col.button("✕", key=f"family_remove_{family_id}", help=f"Remove {family.get('name')}"):
+                old_terms = set(family_terms(previous_families))
+                remove_family(family_id)
+                st.session_state.pop("discovery_role_families", None)
+                _apply_family_selection(settings, previous_families, [item for item in previous_families if item != family_id], old_terms)
+                st.rerun()
+        hidden = hidden_builtin_families()
+        if hidden and st.button(f"↩️ Bring back {len(hidden)} removed built-in famil{'y' if len(hidden) == 1 else 'ies'}", key="family_restore"):
+            restore_builtin_families()
+            st.rerun()
+        st.markdown("**Create your own job family**")
+        with st.form("family_create_form", clear_on_submit=True):
+            name = st.text_input("Family name", placeholder="e.g. Product Management")
+            titles = st.text_area("Job titles, one per line or separated by commas", height=90,
+                                  placeholder="Product Manager, Product Owner\nProduktmanager")
+            add = st.form_submit_button("Save family and add it to my search", type="primary")
+        if add:
+            try:
+                family_id = add_custom_family(name, parse_question_phrasings(titles) or [item for item in titles.split(",")])
+            except ValueError as exc:
+                st.error(str(exc))
+            else:
+                old_terms = set(family_terms(previous_families))
+                st.session_state.pop("discovery_role_families", None)
+                _apply_family_selection(settings, previous_families, [*previous_families, family_id], old_terms)
+                st.rerun()
+    if selected_families != previous_families:
+        _apply_family_selection(settings, previous_families, selected_families, set(family_terms(previous_families)))
+        st.rerun()
+
+
+def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict], later_entries: dict[str, dict] | None = None) -> None:
     st.markdown(
         '<div class="autopilot-hero"><div class="autopilot-kicker">Python job collection</div>'
         '<h1>Discover the roles worth your time</h1>'
@@ -4229,43 +4396,14 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
         unsafe_allow_html=True,
     )
     st.caption("A public search sends the selected phrases and location to the source you choose. Searches run only when you start them.")
+    _rxresume_phone_sync_panel()
+    later_entries = saved_for_later.load() if later_entries is None else later_entries
+    later_due = len(saved_for_later.due(later_entries))
+    with st.expander(f"🅿️ Saved for later · {len(later_entries)} role(s)" + (f" · ⏰ {later_due} reminder(s) due" if later_due else ""),
+                     expanded=bool(st.session_state.pop("open_saved_for_later", False))):
+        _saved_for_later_tab(local_jobs, later_entries)
     settings = _load_local_settings()
-    families = load_role_families()
-    if families:
-        family_by_id = {str(item["id"]): item for item in families}
-        previous_families = [item for item in settings.get("selected_role_families", []) if item in family_by_id]
-        with st.expander("Add role title families", expanded=False):
-            selected_families = st.multiselect(
-                "Role families to include",
-                options=list(family_by_id),
-                default=previous_families,
-                format_func=lambda family_id: str(family_by_id[family_id].get("name") or family_id),
-                key="discovery_role_families",
-                help="Families add role phrases in several languages. Edit data/role_families.json to contribute another family.",
-            )
-            for family_id in selected_families:
-                family = family_by_id[family_id]
-                st.caption(f"{family.get('name')}: " + ", ".join(family.get("terms", [])))
-        if selected_families != previous_families:
-            old_terms = set(family_terms(previous_families))
-            new_terms = set(family_terms(selected_families))
-            saved_terms = settings.get("selected_search_phrases")
-            if not isinstance(saved_terms, list):
-                saved_terms = _search_keywords()
-            selected_terms_casefold = {str(item).casefold() for item in saved_terms}
-            selected_terms_casefold.update(item.casefold() for item in new_terms - old_terms)
-            base_terms = {item.casefold() for item in [*_built_in_search_keywords(), *settings.get("custom_keywords", [])]}
-            retained_family_terms = {item.casefold() for item in new_terms}
-            for removed in old_terms - new_terms:
-                if removed.casefold() not in base_terms and removed.casefold() not in retained_family_terms:
-                    selected_terms_casefold.discard(removed.casefold())
-            settings["selected_role_families"] = list(selected_families)
-            settings["selected_search_phrases"] = [
-                item for item in dict.fromkeys([*_search_keywords(), *family_terms(selected_families)])
-                if item.casefold() in selected_terms_casefold
-            ]
-            _save_local_settings(settings)
-            st.rerun()
+    _role_families_editor(settings)
     terms = _search_keywords()
     evidence = load_candidate_evidence(PROJECT_ROOT)
     skill_learning = _load_skill_learning()
@@ -4618,13 +4756,13 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
             action_cols = st.columns([1, 1, 1.1, 1.3])
             if action_cols[2].button(f"🅿️ Save {len(selected)} for later", key="scan_save_for_later",
                                      help="Keeps these postings in your local database but out of this overview and out of the pipeline. "
-                                          "Find them under Find → Saved for later when you want to decide."):
+                                          "Find them under Discover jobs → Saved for later when you want to decide."):
                 try:
                     saved_ids = _save_search_records(selected, st.session_state.get("python_scan_query", ""), region, "discovered")
                     saved_for_later.park(saved_ids, reason="Discover · Python scan")
                     gone = {str(item.get("url") or item.get("source_key")) for item in selected}
                     st.session_state["python_scan_results"] = [item for item in results if str(item.get("url") or item.get("source_key")) not in gone]
-                    st.success(f"Saved {len(saved_ids)} posting(s) for later. They are out of this overview; open Find → Saved for later to decide.")
+                    st.success(f"Saved {len(saved_ids)} posting(s) for later. They are out of this overview; open Discover jobs → Saved for later to decide.")
                     st.rerun()
                 except (SourceError, ValueError) as exc:
                     st.error(f"Could not save the selected postings: {exc}")
@@ -5127,6 +5265,7 @@ def _pipeline_board_tab(jobs: list[dict], hidden_duplicates: list[dict] | None =
 JOB_OVERVIEW_CLUSTERS = (
     ("All positions", None),
     ("Discovery", {"discovered", "reviewing"}),
+    ("Saved for later", set()),
     ("Shortlist", {"shortlisted"}),
     ("Preparation", {"preparing", "ready_for_review"}),
     ("Saved in RxResume", {"rxresume_saved"}),
@@ -5162,14 +5301,22 @@ def _job_overview_tab(jobs: list[dict]) -> None:
     st.caption("The cluster tabs below are just views of the same inventory. Your pipeline stage and application history are kept on each row.")
     st.caption("Color key: ⭐🟧 starred (always on top) · 🟩 applied in the last 2 months · 🟥 applied 2 to <6 months ago · 🟨 possible duplicate · 🟦 in your pipeline and not yet applied. Stars come first, then recent application colors, then duplicate highlighting.")
 
+    parked_overview = saved_for_later.parked_ids()
+
+    def in_cluster(job: dict, label: str, statuses: set | None) -> bool:
+        # a role saved for later sits only in "Saved for later" (and All positions), never in its old stage's list
+        parked = int(job["id"]) in parked_overview
+        if label == "Saved for later":
+            return parked
+        return statuses is None or (job.get("status") in statuses and not parked)
+
     cluster_tabs = st.tabs([
-        f"{label} · {sum(cluster is None or job.get('status') in cluster for job in visible)}"
+        f"{label} · {sum(in_cluster(job, label, cluster) for job in visible)}"
         for label, cluster in JOB_OVERVIEW_CLUSTERS
     ])
-    parked_overview = saved_for_later.parked_ids()
     for tab, (label, statuses) in zip(cluster_tabs, JOB_OVERVIEW_CLUSTERS):
         with tab:
-            cluster_jobs = [job for job in visible if statuses is None or job.get("status") in statuses]
+            cluster_jobs = [job for job in visible if in_cluster(job, label, statuses)]
             if not cluster_jobs:
                 st.info("No positions in this group yet.")
                 continue
@@ -5193,7 +5340,7 @@ def _job_overview_tab(jobs: list[dict]) -> None:
                     "Position": str(job.get("title") or "Role not listed"),
                     "Company": str(job.get("company") or "Company not listed"),
                     "Location": str(job.get("location") or ""),
-                    "Cluster": label if statuses is not None else _job_cluster_label(job),
+                    "Cluster": label if statuses is not None else ("Saved for later" if int(job["id"]) in parked_overview else _job_cluster_label(job)),
                     "Current state": ("🅿️ Saved for later · " if int(job["id"]) in parked_overview else "")
                                      + STATUS_LABELS.get(str(job.get("status") or ""), str(job.get("status") or "Unknown")),
                     "Visual signal": f"{visual_status['symbol']} {visual_status['label']}" if visual_status else "",
@@ -5779,7 +5926,7 @@ def _workflow_guide_tab() -> None:
         {"Section": "Home", "Tab": "Command center", "Purpose": "Today's focus: roles to triage, follow-ups, deadlines, interviews, integrity warnings, funnel and best next roles."},
         {"Section": "Home", "Tab": "How it works", "Purpose": "A plain-language map of the full process, dashboard pages, tools and color signals."},
         {"Section": "Find", "Tab": "Discover jobs", "Purpose": "Select location, search phrases, skills, public sources and job cards."},
-        {"Section": "Find", "Tab": "Saved for later", "Purpose": "Postings you found but are not ready to decide on: kept out of every working list, with a reminder date and a note, until you bring them back or drop them."},
+        {"Section": "Find", "Tab": "Discover jobs → Saved for later", "Purpose": "Postings you found but are not ready to decide on: kept out of every working list, with a reminder date and a note, until you bring them back or drop them."},
         {"Section": "Find", "Tab": "Rank & triage", "Purpose": "Transparent review-priority score, deal-breakers, language gate, deadlines and posting integrity; batch shortlist."},
         {"Section": "Find", "Tab": "Match & shortlist", "Purpose": "Compare the role with your recorded skills, inspect duplicates and shortlist positions."},
         {"Section": "Find", "Tab": "Job overview", "Purpose": "One searchable table of all roles with stage, application date, color signal and tracker state."},
@@ -5818,13 +5965,13 @@ def _clear_pending_duplicate_selection() -> None:
 
 NAV_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ("Home", (("Command center", "🏠"), ("How it works", "📘"))),
-    ("Find", (("Discover jobs", "🔎"), ("Saved for later", "🅿️"), ("Rank & triage", "🎯"), ("Match & shortlist", "🧩"), ("Job overview", "🗂️"))),
+    ("Find", (("Discover jobs", "🔎"), ("Rank & triage", "🎯"), ("Match & shortlist", "🧩"), ("Job overview", "🗂️"))),
     ("Apply", (("Pipeline", "🛤️"), ("Application desk", "📝"), ("Apply now", "🚀"), ("Answer library", "💬"), ("Follow-ups", "⏰"), ("Interview prep", "🎤"))),
     ("Grow", (("Applications & insights", "📈"), ("Reports & salary", "📊"), ("Skill intelligence", "🧠"))),
     ("Setup", (("Positioning", "🧭"), ("Candidate profile", "👤"), ("Sources & settings", "⚙️"), ("Connections", "🔌"), ("System & sync", "🛠️"))),
 )
 PAGE_NAMES = tuple(name for _, pages in NAV_SECTIONS for name, _ in pages)
-PAGE_ALIASES = {"Overview": "Command center", "Infrastructure": "System & sync"}
+PAGE_ALIASES = {"Overview": "Command center", "Infrastructure": "System & sync", "Saved for later": "Discover jobs"}
 
 
 def _page_slug(name: str) -> str:
@@ -5832,6 +5979,8 @@ def _page_slug(name: str) -> str:
 
 
 def _navigate(page: str) -> None:
+    if page == "Saved for later":  # lives inside Discover jobs: open that section
+        st.session_state["open_saved_for_later"] = True
     page = PAGE_ALIASES.get(page, page)
     if page not in PAGE_NAMES:
         page = "Command center"
@@ -5846,7 +5995,9 @@ def _current_page() -> str:
     page = st.session_state.get("autopilot_page")
     if not page:
         slug = str(st.query_params.get("page", "") or "")
-        page = next((name for name in PAGE_NAMES if _page_slug(name) == slug), "Command center")
+        page = next((name for name in (*PAGE_NAMES, *PAGE_ALIASES) if _page_slug(name) == slug), "Command center")
+        if page == "Saved for later":
+            st.session_state["open_saved_for_later"] = True
     page = PAGE_ALIASES.get(page, page)
     if page not in PAGE_NAMES:
         page = "Command center"
@@ -6048,7 +6199,7 @@ def main() -> None:
         "Pipeline": counts["shortlisted"] + counts["preparing"] + counts["ready_for_review"],
         "Follow-ups": followups_due,
         "Interview prep": counts["interview"],
-        "Saved for later": len(saved_for_later.due(later_entries)) or len(later_entries),
+        "Discover jobs": len(saved_for_later.due(later_entries)),
     }
     try:
         badges["Apply now"] = len(web_pages._apply_queue.ready_jobs(
@@ -6088,9 +6239,7 @@ def main() -> None:
     elif page == "Applications & insights":
         _application_insights_tab(rx_snapshot)
     elif page == "Discover jobs":
-        _discovery_workspace_tab(rx_snapshot, all_jobs)
-    elif page == "Saved for later":
-        _saved_for_later_tab(all_jobs, later_entries)
+        _discovery_workspace_tab(rx_snapshot, all_jobs, later_entries)
     elif page == "Rank & triage":
         web_pages.rank_and_triage(ctx, jobs)
     elif page == "Match & shortlist":
