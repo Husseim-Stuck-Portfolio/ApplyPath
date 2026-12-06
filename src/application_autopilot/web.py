@@ -5858,7 +5858,7 @@ def _sidebar(page: str, jobs: list[dict], hidden_duplicates: list[dict], counts:
     with st.sidebar:
         st.markdown(
             '<div class="ap-brand"><div class="ap-brand-mark">🧭</div><div><div class="ap-brand-name">ApplyPath</div>'
-            '<div class="ap-brand-sub">Private · local-first job search</div></div></div>',
+            '<div class="ap-brand-sub">Free · runs on your computer</div></div></div>',
             unsafe_allow_html=True,
         )
         query = st.text_input("Quick find", placeholder="🔍  Find a role or company", key="sidebar_quick_find", label_visibility="collapsed")

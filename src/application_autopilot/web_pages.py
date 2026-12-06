@@ -10,6 +10,7 @@ Required ctx attributes: ``status_labels``, ``project_root``, ``navigate``,
 from __future__ import annotations
 
 import json
+import os
 import re
 import zlib
 from collections import Counter
@@ -440,6 +441,63 @@ def followup_rows(jobs: list[dict]) -> list[dict]:
 
 
 # ---------------------------------------------------------------- Command center
+def free_and_local_banner() -> None:
+    st.success(
+        "**ApplyPath is free and runs on your computer.** No ApplyPath account, no subscription, no ApplyPath server: "
+        "your jobs, CV and answers are saved in a folder on this computer. Data leaves it only when you choose an action "
+        "that needs it, such as searching a job board, asking your AI, or updating your Reactive Resume tracker.",
+        icon="🆓",
+    )
+
+
+def local_ai_setup_card(ctx) -> None:
+    """Shown only while no AI is ready: how to switch on AI that runs from this computer (no API key needed)."""
+    from application_autopilot.ai_provider import provider_status
+
+    ready, reason = provider_status()
+    if ready:
+        return
+    with st.container(border=True):
+        st.markdown("#### 🤖 Switch on AI (optional, takes about 5 minutes)")
+        st.caption("ApplyPath does not use an API key or an ApplyPath AI server. It talks to an AI program you run from this computer. "
+                   "Everything else works without AI. " + reason)
+        claude_tab, local_tab = st.tabs(["Option A · Claude Code (best results)", "Option B · Free local model (Ollama)"])
+        with claude_tab:
+            st.markdown(
+                "1. You need a Claude **Pro or Max** plan (paid) at claude.ai.\n"
+                "2. Install Claude Code: open Terminal and run the command from the official guide.\n"
+                "3. Run `claude` once in Terminal and sign in with your Claude account (not an API key).\n"
+                "4. Restart ApplyPath. It finds Claude Code by itself and this box disappears.\n\n"
+                "Claude Code runs from your computer, but the text of each AI request is processed on Anthropic's servers."
+            )
+            st.link_button("Open the Claude Code install guide", "https://code.claude.com/docs/en/quickstart")
+        with local_tab:
+            st.markdown(
+                "1. Install **Ollama** (free) from ollama.com and run `ollama pull llama3.1` in Terminal.\n"
+                "2. In **Setup → Connections**, choose *OpenAI-compatible API or local model*, base URL `http://localhost:11434/v1`, model `llama3.1`, and save.\n\n"
+                "Free, and the text never leaves your computer. Answers are usually less polished than Claude's, and the "
+                "interactive document workspace still needs Claude Code."
+            )
+            st.link_button("Open ollama.com", "https://ollama.com")
+        _go_button(ctx, "🔌 Open Connections", "Connections", key="cc_ai_setup")
+
+
+def rxresume_invite_card() -> None:
+    """Invite users without Reactive Resume keys to create a free account, so phone updates can reach this dashboard."""
+    if os.environ.get("RXRESUME_API_KEY") and os.environ.get("RXRESUME_WRITE_API_KEY"):
+        return
+    with st.container(border=True):
+        st.markdown("#### 📱 Get the full experience with a free Reactive Resume account")
+        st.caption("Reactive Resume (rxresu.me) is a free, open-source CV builder with an application tracker you can open on your phone. "
+                   "Connect it and you can mark a rejection or a new application on the go, then press **Sync now** in Discover jobs to bring it into ApplyPath.")
+        st.markdown(
+            "1. Create a free account at rxresu.me.\n"
+            "2. In Reactive Resume open **Settings → Developer → API keys** and create a read-only key and a Full access key.\n"
+            "3. Add them to the `.env` file in the ApplyPath folder as `RXRESUME_API_KEY=…` and `RXRESUME_WRITE_API_KEY=…`, then restart ApplyPath."
+        )
+        st.link_button("Create a free Reactive Resume account", "https://rxresu.me")
+
+
 def command_center(ctx, jobs: list[dict], hidden_duplicate_count: int, rx_snapshot: dict) -> None:
     now = datetime.now()
     greeting = "Good morning" if now.hour < 12 else "Good afternoon" if now.hour < 18 else "Good evening"
@@ -453,17 +511,19 @@ def command_center(ctx, jobs: list[dict], hidden_duplicate_count: int, rx_snapsh
     followups = followup_rows(jobs)
     due = [row for row in followups if row["action"]]
 
+    free_and_local_banner()
     ui.hero(
         f"{now.strftime('%A, %d %B %Y')} · command center",
         f"{greeting}. Here is your search at a glance.",
         "Everything that needs your attention today, ranked by what moves your search forward. All numbers come from your local inventory.",
         stats=[(str(len(active)), "active roles"), (str(to_review), "to review"), (str(applied_30), "applied · 30 days"), (str(len(due)), "follow-ups due")],
     )
+    local_ai_setup_card(ctx)
+    rxresume_invite_card()
     with st.expander("First visit? Accounts and privacy", expanded=not jobs):
         st.info("You can use the local job tracker, candidate profile, search settings, and answer library without creating any service accounts. ApplyPath has no app account or hosted profile service.")
         st.markdown(
-            "- **Cloudflare and Supabase:** not needed for local use or the assisted application flow. They are only for optional remote copies of selected job records.\n"
-            "- **AI:** starts off. If you choose, use Claude Code, any OpenAI-compatible API, or a local Ollama/LM Studio service. Remote AI providers may require their own account and API key; local models need no provider account. Claude Code sends prompts to an AI service for processing; remote endpoints receive the selected text and may charge. A local model stays local only if its service does not relay requests. The interactive job workspace and background multi-role draft generation queue currently require Claude Code.\n"
+            "- **AI:** if Claude Code is installed, ApplyPath uses it; otherwise AI starts off. If you choose, use Claude Code, any OpenAI-compatible API, or a local Ollama/LM Studio service. Remote AI providers may require their own account and API key; local models need no provider account. Claude Code sends prompts to an AI service for processing; remote endpoints receive the selected text and may charge. A local model stays local only if its service does not relay requests. The interactive job workspace and background multi-role draft generation queue currently require Claude Code.\n"
             "- **Reactive Resume:** an account is needed only if you want to create its CV export or use ApplyPath's built-in Apply now/tracker workflow. Apply now needs a read-only API key and a Full access tracking key; that key can delete data in Reactive Resume, even though ApplyPath does not use it to delete. Without those keys, local search, answers, and document preparation still work.\n"
             "- **LinkedIn:** only needed if you choose to download your own Experience and Skills archive; ApplyPath never asks for login details.\n"
             "- **GitHub:** only needed if you choose to share a reviewed question contribution with the community. Employer websites may require their own sign-in."
