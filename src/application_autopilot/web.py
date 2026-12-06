@@ -5819,11 +5819,7 @@ def _application_desk_tab(jobs: list[dict]) -> None:
 
 
 def _workflow_guide_tab() -> None:
-    _page_hero(
-        "Start here · the full process in plain language",
-        "How ApplyPath works",
-        "Use this guide when you are unsure where to click, when to open Terminal, what Python does, how AI fits in, or when your documents reach Reactive Resume.",
-    )
+    st.caption("Use this guide when you are unsure where to click, when to open Terminal, what Python does, how AI fits in, or when your documents reach Reactive Resume.")
     with st.expander("Starting the workspace: when to use Terminal", expanded=False):
         st.markdown(
             "**If the dashboard is already open, you can stay in the browser.** For normal job searching, reviewing, and moving selected jobs, use the dashboard buttons. "
@@ -5943,7 +5939,7 @@ def _workflow_guide_tab() -> None:
     st.markdown("### Where to find things in this workspace")
     workspace_rows = [
         {"Section": "Home", "Tab": "Command center", "Purpose": "Today's focus: roles to triage, follow-ups, deadlines, interviews, integrity warnings, funnel and best next roles."},
-        {"Section": "Home", "Tab": "How it works", "Purpose": "A plain-language map of the full process, dashboard pages, tools and color signals."},
+        {"Section": "Home", "Tab": "Command center → How ApplyPath works", "Purpose": "A plain-language map of the full process, dashboard pages, tools and color signals."},
         {"Section": "Find", "Tab": "Discover jobs", "Purpose": "Select location, search phrases, skills, public sources and job cards."},
         {"Section": "Find", "Tab": "Discover jobs → Saved for later", "Purpose": "Postings you found but are not ready to decide on: kept out of every working list, with a reminder date and a note, until you bring them back or drop them."},
         {"Section": "Find", "Tab": "Rank & shortlist", "Purpose": "Ranked list or job cards with CV evidence; transparent review-priority score, deal-breakers, language gate, deadlines and posting integrity; batch shortlist."},
@@ -5981,7 +5977,7 @@ def _clear_pending_duplicate_selection() -> None:
 
 
 NAV_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
-    ("Home", (("Command center", "🏠"), ("How it works", "📘"))),
+    ("Home", (("Command center", "🏠"),)),
     ("Find", (("Discover jobs", "🔎"), ("Rank & shortlist", "🎯"), ("Job overview", "🗂️"))),
     ("Apply", (("Application desk", "📝"), ("Apply now", "🚀"), ("Answer library", "💬"), ("Follow-ups", "⏰"), ("Interview prep", "🎤"))),
     ("Grow", (("Applications & insights", "📈"), ("Reports & salary", "📊"), ("Skill intelligence", "🧠"))),
@@ -5989,7 +5985,8 @@ NAV_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
 )
 PAGE_NAMES = tuple(name for _, pages in NAV_SECTIONS for name, _ in pages)
 PAGE_ALIASES = {"Overview": "Command center", "Infrastructure": "System & sync", "Saved for later": "Discover jobs",
-                "Rank & triage": "Rank & shortlist", "Match & shortlist": "Rank & shortlist", "Pipeline": "Application desk"}
+                "Rank & triage": "Rank & shortlist", "Match & shortlist": "Rank & shortlist", "Pipeline": "Application desk",
+                "How it works": "Command center"}
 
 
 def _page_slug(name: str) -> str:
@@ -5999,6 +5996,8 @@ def _page_slug(name: str) -> str:
 def _navigate(page: str) -> None:
     if page == "Saved for later":  # lives inside Discover jobs: open that section
         st.session_state["open_saved_for_later"] = True
+    if page == "How it works":  # lives inside Command center: open the guide
+        st.session_state["open_how_it_works"] = True
     page = PAGE_ALIASES.get(page, page)
     if page not in PAGE_NAMES:
         page = "Command center"
@@ -6016,6 +6015,8 @@ def _current_page() -> str:
         page = next((name for name in (*PAGE_NAMES, *PAGE_ALIASES) if _page_slug(name) == slug), "Command center")
         if page == "Saved for later":
             st.session_state["open_saved_for_later"] = True
+        if page == "How it works":
+            st.session_state["open_how_it_works"] = True
     page = PAGE_ALIASES.get(page, page)
     if page not in PAGE_NAMES:
         page = "Command center"
@@ -6236,6 +6237,7 @@ def main() -> None:
         load_activity=lambda limit=6: _load_activity(limit=limit),
         search_keywords=_search_keywords,
         render_cards=_match_cards_view,
+        render_guide=_workflow_guide_tab,
     )
 
     web_pages.usage_header(ctx)
@@ -6253,8 +6255,6 @@ def main() -> None:
         web_pages.command_center(ctx, jobs, len(hidden_duplicates), rx_snapshot)
     elif page == "Job overview":
         _job_overview_tab(all_jobs)
-    elif page == "How it works":
-        _workflow_guide_tab()
     elif page == "Applications & insights":
         _application_insights_tab(rx_snapshot)
     elif page == "Discover jobs":

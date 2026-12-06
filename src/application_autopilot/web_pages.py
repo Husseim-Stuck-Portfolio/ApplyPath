@@ -518,6 +518,10 @@ def command_center(ctx, jobs: list[dict], hidden_duplicate_count: int, rx_snapsh
         "Everything that needs your attention today, ranked by what moves your search forward. All numbers come from your local inventory.",
         stats=[(str(len(active)), "active roles"), (str(to_review), "to review"), (str(applied_30), "applied · 30 days"), (str(len(due)), "follow-ups due")],
     )
+    if getattr(ctx, "render_guide", None):
+        with st.expander("📘 How ApplyPath works · the full process in plain language",
+                         expanded=bool(st.session_state.pop("open_how_it_works", False))):
+            ctx.render_guide()
     local_ai_setup_card(ctx)
     rxresume_invite_card()
     with st.expander("First visit? Accounts and privacy", expanded=not jobs):
