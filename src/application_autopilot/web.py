@@ -1452,9 +1452,9 @@ def _answer_library_tab(jobs: list[dict] | None = None) -> None:
                 st.rerun()
 
     web_pages.choice_questions_section(entries)
-    web_pages.answer_writer_section(SimpleNamespace(project_root=PROJECT_ROOT), entries, jobs or [])
-    web_pages.answer_drafting_section(SimpleNamespace(project_root=PROJECT_ROOT), entries, jobs or [])
-    web_pages.answer_ai_review_section(SimpleNamespace(project_root=PROJECT_ROOT), entries, jobs or [])
+    web_pages.answer_writer_section(SimpleNamespace(project_root=PROJECT_ROOT, navigate=_navigate), entries, jobs or [])
+    web_pages.answer_drafting_section(SimpleNamespace(project_root=PROJECT_ROOT, navigate=_navigate), entries, jobs or [])
+    web_pages.answer_ai_review_section(SimpleNamespace(project_root=PROJECT_ROOT, navigate=_navigate), entries, jobs or [])
     web_pages.answer_writing_check(entries)
 
     st.markdown("### Review and answer questions")
@@ -2706,7 +2706,7 @@ def _connections_tab() -> None:
 
     ai_settings = load_ai_settings()
     provider_choices = {
-        "AI disabled · manual workflows only": "manual",
+        "AI off · manual workflows only": "manual",
         "OpenAI-compatible API or local model": "openai_compatible",
         "Claude Code account": "claude_code",
     }
@@ -2715,7 +2715,7 @@ def _connections_tab() -> None:
     current_choice = reverse_provider_choices.get(current_ai_provider, next(iter(provider_choices)))
     with st.container(border=True):
         st.markdown("### AI provider")
-        st.caption("AI starts disabled. After you select a provider, each AI task starts only when you choose it. Claude Code sends prompts to an AI service for processing; a remote OpenAI-compatible endpoint receives the selected prompt and text. Requests may include candidate facts, answers, or job text, and are not sent to ApplyPath servers.")
+        st.caption("If Claude Code is installed on this computer, ApplyPath uses it until you choose something else; otherwise AI starts off. Each AI task starts only when you choose it. Claude Code sends prompts to an AI service for processing; a remote OpenAI-compatible endpoint receives the selected prompt and text. Requests may include candidate facts, answers, or job text, and are not sent to ApplyPath servers.")
         with st.form("ai_provider_settings_form"):
             provider_choice = st.selectbox("Use AI", list(provider_choices), index=list(provider_choices).index(current_choice))
             selected_provider = provider_choices[provider_choice]
@@ -2853,7 +2853,7 @@ def _connections_tab() -> None:
         st.markdown(
         "1. **Structured AI tasks:** job extraction, answer translation, drafting, and review use the provider selected above. Claude Code runs through its local CLI; an OpenAI-compatible service receives a direct request from ApplyPath; a localhost model endpoint can process the request on this computer.\n"
         "2. **Manual AI work:** create a job brief locally, then download it and upload it to any AI service or local model you choose. This upload happens outside ApplyPath; the brief can contain candidate facts, the posting, and approved answers.\n"
-        "3. **AI disabled:** local profile, search, answer-library, and document review tools remain available, and you can prepare files manually. The interactive isolated job workspace and background multi-role draft generation queue currently require Claude Code."
+        "3. **AI off:** local profile, search, answer-library, and document review tools remain available, and you can prepare files manually. The interactive isolated job workspace and background multi-role draft generation queue currently require Claude Code."
         )
 
 

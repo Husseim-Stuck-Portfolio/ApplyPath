@@ -405,6 +405,13 @@ def _go_button(ctx, label: str, page: str, key: str, primary: bool = False) -> N
     st.button(label, key=key, type="primary" if primary else "secondary", on_click=ctx.navigate, args=(page,), width="stretch")
 
 
+def ai_unavailable(ctx, reason: str, key: str) -> None:
+    """Say plainly why an AI button is greyed out and how to switch AI on (instead of a silent disabled button)."""
+    st.warning("**AI buttons are paused:** " + reason)
+    if getattr(ctx, "navigate", None):
+        _go_button(ctx, "🔌 Set up AI in Connections", "Connections", key=f"ai_setup_{key}")
+
+
 def _status(ctx, job: dict) -> str:
     return ctx.status_labels.get(str(job.get("status") or ""), str(job.get("status") or ""))
 
@@ -983,7 +990,7 @@ def _followup_card(ctx, row: dict, jobs_by_id: dict, marks: dict, sender: str) -
             notes = st.text_area("What should it mention? (your own notes: a topic from the interview, a project they described…)", height=80, key=f"fu_notes_{key}")
             consent = st.checkbox(f"Send this draft, my notes and the cleaned job posting to {ai_name}.", key=f"fu_consent_{key}")
             if not ai_ready:
-                st.caption(ai_reason)
+                ai_unavailable(ctx, ai_reason, f"fu_{key}")
             if st.button("✨ Personalise draft", key=f"fu_ai_btn_{key}", disabled=not (consent and ai_ready)):
                 with st.spinner(f"{ai_name} is rewriting the draft…"):
                     try:
@@ -1320,7 +1327,7 @@ def question_bank_tab(ctx, jobs: list[dict], stories: list[dict]) -> None:
     query = top[3].text_input("Search", key="bank_query", placeholder="e.g. stakeholder, dbt")
     categories = st.multiselect("Categories", [category for category in bank.CATEGORIES if any(item.get("category") == category for item in items)], key="bank_categories")
     if not ready:
-        st.caption(reason)
+        ai_unavailable(ctx, reason, "bank")
     ai_ok = consent and ready
 
     with st.expander("Share generic interview questions with the ApplyPath community", expanded=False):
@@ -1624,13 +1631,15 @@ def answer_writer_section(ctx, entries: list[dict], jobs: list[dict]) -> None:
                 st.rerun()
             except ValueError as exc:
                 st.error(str(exc))
-        with ai_col.popover("✨ Improve with AI", width="stretch", disabled=leave_blank or is_choice or not text.strip()):
+        with ai_col.popover("✨ Improve with AI", width="stretch", disabled=leave_blank or is_choice):
             st.caption(f"Sends this question, your answer and a factual CV summary (no contact details) to {ai_name}. "
                        "Short factual answers (dates, numbers, yes/no) rarely need it.")
             ready, reason = provider_status()
             if not ready:
-                st.caption(reason)
-            if st.button("Improve my answer", key=f"writer_ai_go_{entry_id}", disabled=not ready, type="primary"):
+                ai_unavailable(ctx, reason, f"writer_{entry_id}")
+            elif not text.strip():
+                st.info("Write a first version of your answer above, then AI can polish it.")
+            if st.button("Improve my answer", key=f"writer_ai_go_{entry_id}", disabled=not (ready and text.strip()), type="primary"):
                 with st.spinner(f"{ai_name} is improving your answer…"):
                     try:
                         st.session_state[f"writer_ai_{entry_id}"] = coach.review_answer(
@@ -1683,7 +1692,9 @@ def answer_ai_review_section(ctx, entries: list[dict], jobs: list[dict]) -> None
                               + f" to {ai_name}.", key="answer_review_consent")
         ready, reason = provider_status()
         if not ready:
-            st.caption(reason)
+            ai_unavailable(ctx, reason, "answer_review")
+        elif not consent:
+            st.caption("Tick the box above to allow sending; the button then switches on.")
         if st.button("🧐 Review & improve", type="primary", key="answer_review_run", disabled=not (consent and ready)):
             with st.spinner(f"{ai_name} is reviewing the answer…"):
                 try:
@@ -3500,7 +3511,9 @@ def answer_drafting_section(ctx, entries: list[dict], jobs: list[dict]) -> None:
             st.warning(f"Select at most {MAX_BATCH} questions per batch.")
         ready, reason = provider_status()
         if not ready:
-            st.caption(reason)
+            ai_unavailable(ctx, reason, "answer_draft")
+        elif not chosen_ids or not consent:
+            st.caption("Tick at least one question in the Draft column and the consent box above; the button then switches on.")
         if st.button(f"Draft {len(chosen_ids)} answer(s) with {ai_name}", type="primary", key="answer_draft_run",
                      disabled=not (chosen_ids and consent and ready) or too_many):
             inputs = _brief_inputs(ctx)

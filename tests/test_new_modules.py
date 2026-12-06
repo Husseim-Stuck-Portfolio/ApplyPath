@@ -120,9 +120,16 @@ class CommunityContributionTests(unittest.TestCase):
 
 
 class AIProviderTests(TempDataDir):
-    def test_ai_starts_disabled_for_local_first_use(self):
-        self.assertEqual(load_ai_settings()["provider"], "manual")
-        self.assertFalse(provider_status()[0])
+    def test_ai_starts_off_when_no_local_ai_is_installed(self):
+        with patch("application_autopilot.ai_provider.claude_code_path", return_value=None):
+            self.assertEqual(load_ai_settings()["provider"], "manual")
+            self.assertFalse(provider_status()[0])
+
+    def test_installed_claude_code_is_used_until_the_user_chooses(self):
+        with patch("application_autopilot.ai_provider.claude_code_path", return_value="/usr/local/bin/claude"):
+            self.assertEqual(load_ai_settings()["provider"], "claude_code")
+            save_ai_settings("manual")
+            self.assertEqual(load_ai_settings()["provider"], "manual")
 
     def test_local_openai_compatible_endpoint_needs_no_account_or_key(self):
         save_ai_settings("openai_compatible", base_url="http://127.0.0.1:11434/v1", model="test-model")

@@ -117,6 +117,11 @@ def load_ai_settings(directory=None) -> dict:
     settings = dict(DEFAULT_AI_SETTINGS)
     if isinstance(value, dict):
         settings.update({key: value[key] for key in DEFAULT_AI_SETTINGS if isinstance(value.get(key), str)})
+    chosen = isinstance(value, dict) and isinstance(value.get("provider"), str)
+    if not chosen and claude_code_path():
+        # Nothing chosen yet and Claude Code is installed on this computer: use it, so AI buttons work out of the box.
+        # Every AI action still asks before it sends anything.
+        settings["provider"] = "claude_code"
     if settings["provider"] not in AI_MODES:
         settings["provider"] = "manual"
     return settings
@@ -124,7 +129,7 @@ def load_ai_settings(directory=None) -> dict:
 
 def save_ai_settings(provider: str, *, provider_name: str = "", base_url: str = "", model: str = "", directory=None) -> Path:
     if provider not in AI_MODES:
-        raise AIProviderError("Choose Claude Code, an OpenAI-compatible endpoint, or AI disabled.")
+        raise AIProviderError("Choose Claude Code, an OpenAI-compatible endpoint, or AI off.")
     label = " ".join(str(provider_name or "").split())[:80]
     endpoint = str(base_url or "").strip()[:500]
     selected_model = " ".join(str(model or "").split())[:160]
@@ -158,7 +163,7 @@ def provider_label(provider_key: str | None = None) -> str:
         return "Claude Code"
     if provider == "openai_compatible":
         return load_ai_settings().get("provider_name") or "OpenAI-compatible service"
-    return "AI disabled"
+    return "AI"
 
 
 def _is_loopback(host: str | None) -> bool:
@@ -189,7 +194,8 @@ def _chat_completions_url(base_url: str) -> str:
 def provider_status(provider_key: str | None = None, *, force: bool = False) -> tuple[bool, str]:
     provider = _resolve_provider(provider_key)
     if provider == "manual":
-        return False, "AI features are off. Choose an AI provider in Connections or continue with manual workflows."
+        return False, ("AI is not set up yet. Install Claude Code (or a free local model such as Ollama) and choose it in "
+                       "Setup → Connections. Everything else keeps working without AI.")
     if provider == "claude_code":
         return claude_subscription_status(force=force)
     if provider != "openai_compatible":
@@ -408,4 +414,4 @@ def generate_json_text(
             provider, system_prompt=system_prompt, user_content=user_content, schema_name=schema_name,
             json_schema=json_schema, max_output_tokens=max_output_tokens, operation=operation,
         )
-    raise AIProviderError("AI is disabled. Choose a provider in Connections or continue with manual workflows.")
+    raise AIProviderError("AI is not set up yet. Choose a provider in Connections or continue with manual workflows.")
