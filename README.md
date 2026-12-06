@@ -18,8 +18,8 @@ ApplyPath is a free, local workspace for your job search: discover roles, keep a
 
 ApplyPath is created and developed by:
 
-- **Florent Guillaume Chevallier**, co-creator and developer. _Background: to be added._
-- **Husseim Stuck**, co-creator and developer. _Background: to be added._
+- **Florent Guillaume Chevallier**, co-creator and developer. Geomatician and GIS developer based in Munich, with more than five years of processing, analysing and automating geodata, including pipelines that integrate and update map data from over 40 countries for Apple Maps. Works with Python, QGIS, PostGIS, GDAL and web mapping. [Portfolio](https://florentchevallier.github.io/portfolio/)
+- **Husseim Stuck**, co-creator and developer. Data engineer and GIS engineer based in Berlin, specialised in geospatial data, data quality and large-scale analytics infrastructure; Geospatial Data Engineer at Apple (via Akkodis) from 2023 to 2026. Works with Python, SQL, Snowflake, Streamlit and Tableau. [Portfolio](https://husseim-stuck-portfolio.github.io)
 
 ## AI processing disclosure
 
