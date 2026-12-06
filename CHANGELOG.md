@@ -11,6 +11,8 @@ Notable project changes are recorded here. Each version is published as a GitHub
 - **Added** job families you can write yourself, remove with ✕ and restore, plus built-in families for Data Analytics, Data Engineering, AI Engineer, Data Science, Business Analyst and Business Intelligence.
 - **Changed** Saved for later into a section of Discover jobs; roles saved for later leave every other list.
 - **Changed** Rank & triage and Match & shortlist into one **Rank & shortlist** page with a list and a card view, and explained application angles and Positioning.
+- **Changed** Pipeline and Application desk into one **Application desk** page (Board and Prepare & apply tabs). Old records without a posting link can be selected, confirmed and archived as rejected. Fixed the Claude Code batch choice, which never opened.
+- **Changed** How it works into a section of the Command center.
 - **Added** community question sharing: share question wording (never answers) and get approved community questions; a weekly GitHub Action adds approved questions to the next release.
 
 ## 0.1.0 — 2026-12-04
