@@ -14,6 +14,8 @@ Claude Code sends prompts to an AI service for processing. A remote OpenAI-compa
 
 ## Suggest a reusable question
 
+The easiest way: in the Answer library, use **Share questions with the ApplyPath community** and press **Share**. Only the question wording, language and category are sent to the community database; maintainers approve them, and a weekly GitHub Action opens a pull request adding approved questions to `data/questions/public_seed.json` (setup: `community/README.md`).
+
 The Answer library and interview question bank can each prepare a question-only JSON download for an optional community contribution. Review every selected question and remove employer names, personal details, and wording copied from confidential material. The export contains question text, language, a shared category (unknown custom categories become `Other`), a generated ID, a generic source value, and an empty aliases list. It deliberately omits answers, aliases, employer and job identifiers, dates, links, private notes, and candidate profile data. A content scanner blocks common emails, phone numbers, profile links, and local paths, but manual review is still required.
 
 To share one question, submit a GitHub issue using **New reusable question**. For several questions, open a pull request that adds reviewed entries to `data/questions/public_seed.json` using `data/questions/schema.json`. This is a manual action: ApplyPath does not connect to GitHub or upload/push the file. A GitHub account is required only for the submission.
