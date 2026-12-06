@@ -4749,7 +4749,7 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
         st.markdown("### Add several job links")
         initial_link_rows = [{"Posting URL": ""} for _ in range(5)]
         edited_link_table = st.data_editor(
-            st.session_state.get("ai_job_link_table_rows", initial_link_rows),
+            initial_link_rows,
             key="ai_job_link_table_editor",
             num_rows="dynamic",
             hide_index=True,
@@ -4768,7 +4768,6 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
             link_rows = edited_link_table
         else:
             link_rows = initial_link_rows
-        st.session_state["ai_job_link_table_rows"] = link_rows
         batch_urls = list(dict.fromkeys(
             str(row.get("Posting URL") or "").strip()
             for row in link_rows
