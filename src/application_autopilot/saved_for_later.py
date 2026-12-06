@@ -2,7 +2,7 @@
 
 A posting saved for later is stored in your local job database (so nothing is lost and
 duplicate checks still see it) and marked in ``saved_for_later.json``. While it is
-there it is hidden from Discover results, Rank & triage, Match, Pipeline and the other
+there it is hidden from Discover results, Rank & shortlist, Pipeline and the other
 working lists; the "Saved for later" page lists them with when you saved them, how old
 the posting is, an optional reminder date and your note. From there you move them back
 into the pipeline (New or Shortlist), drop them (Not interested) or delete them.

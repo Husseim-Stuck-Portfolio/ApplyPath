@@ -2249,7 +2249,7 @@ def _sources_settings_tab() -> None:
                 options=exclusion_options,
                 default=ranking_preferences.get("excluded_job_types", []),
                 accept_new_options=True,
-                help="These terms are checked in the job title only. Discover jobs hides matches (you can reveal them); Rank & triage marks them vetoed.",
+                help="These terms are checked in the job title only. Discover jobs hides matches (you can reveal them); Rank & shortlist marks them vetoed.",
             )
             save_exclusions = st.form_submit_button("Save job-type exclusions")
         if save_exclusions:
@@ -4717,7 +4717,7 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict], later_en
             f"Show {len(excluded_results)} roles matching excluded job types",
             value=False,
             key="discovery_show_excluded_job_types",
-            help="Excluded roles are normally hidden in Discover jobs and are marked vetoed in Rank & triage.",
+            help="Excluded roles are normally hidden in Discover jobs and are marked vetoed in Rank & shortlist.",
         )
         if show_excluded:
             st.info("Showing roles with excluded title terms: " + ", ".join(excluded_counts))
@@ -5104,13 +5104,8 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict], later_en
         platform_columns[index % 3].link_button(f"{platform.get('name', 'Job board')} ↗", search_url, width="stretch")
 
 
-def _match_cards_tab(jobs: list[dict], hidden_duplicates: list[dict] | None = None) -> None:
-    st.markdown(
-        '<div class="autopilot-hero"><div class="autopilot-kicker">Evidence-based review</div>'
-        '<h1>Match, compare, and shortlist</h1>'
-        '<p>See which terms each posting shares with your CV, then select several cards and move them together.</p></div>',
-        unsafe_allow_html=True,
-    )
+def _match_cards_view(jobs: list[dict], hidden_duplicates: list[dict] | None = None) -> None:
+    """Rank & shortlist → Cards: each role with the terms it shares with your CV; select several and act on them."""
     evidence = load_candidate_evidence(PROJECT_ROOT)
     if evidence.get("available"):
         st.caption(f"Using local evidence from {evidence.get('document_name', 'your selected master CV')}. Your CV text stays on this computer.")
@@ -5118,27 +5113,14 @@ def _match_cards_tab(jobs: list[dict], hidden_duplicates: list[dict] | None = No
         st.warning(evidence.get("reason", "Candidate evidence is unavailable. You can still organize jobs."))
     history_without_url = sum(not str(job.get("url") or "").strip() for job in jobs)
     if history_without_url:
-        st.caption(f"{history_without_url} imported historical tracker record(s) without URLs are kept in Pipeline history and omitted from job matching.")
-    matchable_jobs = [
-        job for job in jobs
-        if str(job.get("url") or "").strip() and job.get("status") not in {"rejected", "not_interested", "closed"}
-    ]
-    query = st.text_input("Search saved roles", placeholder="Company, title, location or skill", key="match_card_query").casefold().strip()
-    filtered = [
-        job for job in matchable_jobs
-        if not query or query in " ".join(str(job.get(field) or "") for field in ("company", "title", "location", "description_text")).casefold()
-    ]
-    metrics = st.columns(4)
-    metrics[0].metric("Visible roles", len(filtered))
-    metrics[1].metric("Shortlisted", sum(job.get("status") == "shortlisted" for job in filtered))
-    metrics[2].metric("Preparing", sum(job.get("status") in {"preparing", "ready_for_review"} for job in filtered))
-    metrics[3].metric("Shared terms", sum(bool(_match_summary(job, evidence).get("matched_search_terms")) for job in filtered), help="Configured search phrases also found in your selected CV")
+        st.caption(f"{history_without_url} imported historical tracker record(s) without URLs are kept in Pipeline history and left out of the cards.")
+    filtered = [job for job in jobs if str(job.get("url") or "").strip()]
     if not filtered:
-        st.info("No roles match this search. Use Discover jobs to collect postings.")
+        st.info("No roles match these filters. Use Discover jobs to collect postings.")
         _render_hidden_duplicate_list(hidden_duplicates or [], "match")
         return
     web_pages.select_all_box([_selection_key(job) for job in filtered], "match_select_all_box", f"Select all {len(filtered)} visible job cards")
-    st.caption("A phrase match is a review clue, not a fit score or eligibility decision.")
+    st.caption("✓ terms are in both the posting and your CV. A phrase match is a review clue, not a fit score or eligibility decision.")
     card_columns = st.columns(2)
     for index, job in enumerate(filtered):
         with card_columns[index % 2]:
@@ -5248,7 +5230,7 @@ def _pipeline_board_tab(jobs: list[dict], hidden_duplicates: list[dict] | None =
                 _render_integration_actions(selected_history, "pipeline_history")
     st.divider()
     st.markdown("### Application safety")
-    st.caption("To mark a role as applied, open Match & shortlist → the job card → Application history. Record it only after submitting on the employer’s site. A confirmation reference is optional; the app never submits applications.")
+    st.caption("To mark a role as applied, open Rank & shortlist → the job card → Application history. Record it only after submitting on the employer’s site. A confirmation reference is optional; the app never submits applications.")
     for job in filtered:
         if job.get("status") in {"submitted_verified", "submission_unknown"}:
             with st.expander(f"{job.get('title')} — {job.get('company')} · {STATUS_LABELS.get(job.get('status'), '')}"):
@@ -5511,7 +5493,7 @@ def _application_desk_tab(jobs: list[dict]) -> None:
     if linkless_eligible:
         st.info(f"{len(linkless_eligible)} historical role(s) have no original posting URL. They are excluded here until a real employer link is attached in Applications & insights.")
     if not eligible:
-        st.info("Shortlist a role in Match & shortlist or move it to Prepare in Pipeline. It will appear here.")
+        st.info("Shortlist a role in Rank & shortlist or move it to Prepare in Pipeline. It will appear here.")
         st.button("Open your permanent answer library", on_click=_navigate, args=("Answer library",), key="application_desk_open_answer_library_empty")
         return
 
@@ -5863,7 +5845,7 @@ def _workflow_guide_tab() -> None:
         ),
         (
             "04 · Review and organize roles",
-            "Use **Job overview** to see all roles and their current stages. Use **Match & shortlist** to compare job descriptions with evidence from your CV. Use **Pipeline** to move several selected jobs together, reject them, mark them not interested or remove local records.",
+            "Use **Job overview** to see all roles and their current stages. Use **Rank & shortlist** to compare job descriptions with evidence from your CV. Use **Pipeline** to move several selected jobs together, reject them, mark them not interested or remove local records.",
             "Yellow means possible duplicate; check the employer, title, location and posting date before keeping both. A recent application color takes priority: green for less than two months, red from two to less than six months. Blue means a role is in your pipeline but you have not applied. These colors are review cues; your explicit rejection and six-month reapply checks still control the workflow.",
         ),
         (
@@ -5927,8 +5909,7 @@ def _workflow_guide_tab() -> None:
         {"Section": "Home", "Tab": "How it works", "Purpose": "A plain-language map of the full process, dashboard pages, tools and color signals."},
         {"Section": "Find", "Tab": "Discover jobs", "Purpose": "Select location, search phrases, skills, public sources and job cards."},
         {"Section": "Find", "Tab": "Discover jobs → Saved for later", "Purpose": "Postings you found but are not ready to decide on: kept out of every working list, with a reminder date and a note, until you bring them back or drop them."},
-        {"Section": "Find", "Tab": "Rank & triage", "Purpose": "Transparent review-priority score, deal-breakers, language gate, deadlines and posting integrity; batch shortlist."},
-        {"Section": "Find", "Tab": "Match & shortlist", "Purpose": "Compare the role with your recorded skills, inspect duplicates and shortlist positions."},
+        {"Section": "Find", "Tab": "Rank & shortlist", "Purpose": "Ranked list or job cards with CV evidence; transparent review-priority score, deal-breakers, language gate, deadlines and posting integrity; batch shortlist."},
         {"Section": "Find", "Tab": "Job overview", "Purpose": "One searchable table of all roles with stage, application date, color signal and tracker state."},
         {"Section": "Apply", "Tab": "Pipeline", "Purpose": "Move multiple roles together, review outcomes, reject or remove local records."},
         {"Section": "Apply", "Tab": "Application desk", "Purpose": "Batch mode: select several roles, Claude drafts CV + letter for each in a background queue, you review, edit and approve PDFs. Detail mode: integrity gate, brief, PDFs, ATS check and the one-job command."},
@@ -5965,13 +5946,14 @@ def _clear_pending_duplicate_selection() -> None:
 
 NAV_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ("Home", (("Command center", "🏠"), ("How it works", "📘"))),
-    ("Find", (("Discover jobs", "🔎"), ("Rank & triage", "🎯"), ("Match & shortlist", "🧩"), ("Job overview", "🗂️"))),
+    ("Find", (("Discover jobs", "🔎"), ("Rank & shortlist", "🎯"), ("Job overview", "🗂️"))),
     ("Apply", (("Pipeline", "🛤️"), ("Application desk", "📝"), ("Apply now", "🚀"), ("Answer library", "💬"), ("Follow-ups", "⏰"), ("Interview prep", "🎤"))),
     ("Grow", (("Applications & insights", "📈"), ("Reports & salary", "📊"), ("Skill intelligence", "🧠"))),
     ("Setup", (("Positioning", "🧭"), ("Candidate profile", "👤"), ("Sources & settings", "⚙️"), ("Connections", "🔌"), ("System & sync", "🛠️"))),
 )
 PAGE_NAMES = tuple(name for _, pages in NAV_SECTIONS for name, _ in pages)
-PAGE_ALIASES = {"Overview": "Command center", "Infrastructure": "System & sync", "Saved for later": "Discover jobs"}
+PAGE_ALIASES = {"Overview": "Command center", "Infrastructure": "System & sync", "Saved for later": "Discover jobs",
+                "Rank & triage": "Rank & shortlist", "Match & shortlist": "Rank & shortlist"}
 
 
 def _page_slug(name: str) -> str:
@@ -6195,7 +6177,7 @@ def main() -> None:
     except Exception:  # a damaged private file must not break navigation
         followups_due = 0
     badges = {
-        "Rank & triage": counts["discovered"] + counts["reviewing"],
+        "Rank & shortlist": counts["discovered"] + counts["reviewing"],
         "Pipeline": counts["shortlisted"] + counts["preparing"] + counts["ready_for_review"],
         "Follow-ups": followups_due,
         "Interview prep": counts["interview"],
@@ -6217,6 +6199,7 @@ def main() -> None:
         move_jobs_to=_move_jobs_to,
         load_activity=lambda limit=6: _load_activity(limit=limit),
         search_keywords=_search_keywords,
+        render_cards=_match_cards_view,
     )
 
     web_pages.usage_header(ctx)
@@ -6240,10 +6223,8 @@ def main() -> None:
         _application_insights_tab(rx_snapshot)
     elif page == "Discover jobs":
         _discovery_workspace_tab(rx_snapshot, all_jobs, later_entries)
-    elif page == "Rank & triage":
-        web_pages.rank_and_triage(ctx, jobs)
-    elif page == "Match & shortlist":
-        _match_cards_tab(jobs, hidden_duplicates)
+    elif page == "Rank & shortlist":
+        web_pages.rank_and_triage(ctx, jobs, hidden_duplicates)
     elif page == "Pipeline":
         _pipeline_board_tab(jobs, hidden_duplicates)
     elif page == "Application desk":

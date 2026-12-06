@@ -1,4 +1,4 @@
-"""New dashboard pages: Command center, Rank & triage, Follow-ups,
+"""New dashboard pages: Command center, Rank & shortlist, Follow-ups,
 Interview prep, Reports & salary, plus shared ranking/integrity helpers.
 
 ``web.py`` passes a small context object (``ctx``) with the helpers these
@@ -549,12 +549,12 @@ def command_center(ctx, jobs: list[dict], hidden_duplicate_count: int, rx_snapsh
     ready_to_apply = len(_apply_queue.ready_jobs(readiness_jobs, doc_states(readiness_jobs)))
     st.markdown("### Today's focus")
     tiles = [
-        ("🎯", len(top_unreviewed), "Triage new roles", "Ranked by skills, title, location and language gate.", "blue", "Rank & triage", "Open triage"),
+        ("🎯", len(top_unreviewed), "Triage new roles", "Ranked by skills, title, location and language gate.", "blue", "Rank & shortlist", "Open triage"),
         ("⏰", len(due), "Follow-ups & thank-yous", "Silent applications and finished interviews with a ready draft.", "red" if due else "grey", "Follow-ups", "Open follow-ups"),
-        ("📅", len(deadlines), "Deadlines this week", "Postings with an application deadline in the next 7 days.", "yellow" if deadlines else "grey", "Rank & triage", "See deadlines"),
+        ("📅", len(deadlines), "Deadlines this week", "Postings with an application deadline in the next 7 days.", "yellow" if deadlines else "grey", "Rank & shortlist", "See deadlines"),
         ("🚀", ready_to_apply, "Ready to apply", f"Reviewed CV + letter saved. {preparing + counts['shortlisted']} more role(s) waiting in Application desk.", "violet", "Apply now", "Open Apply now"),
         ("🎤", counts["interview"] + counts["screening"], "Interview prep", "Map likely questions to your STAR stories.", "green", "Interview prep", "Prepare"),
-        ("🛡️", len(integrity_flags), "Integrity warnings", "Hidden text or instruction-like lines in a posting.", "red" if integrity_flags else "grey", "Rank & triage", "Inspect"),
+        ("🛡️", len(integrity_flags), "Integrity warnings", "Hidden text or instruction-like lines in a posting.", "red" if integrity_flags else "grey", "Rank & shortlist", "Inspect"),
     ]
     for start in (0, 3):
         columns = st.columns(3)
@@ -605,7 +605,7 @@ def command_center(ctx, jobs: list[dict], hidden_duplicate_count: int, rx_snapsh
                 st.caption(f"Reactive Resume tracker: {rx_count} record(s) · details in Applications & insights.")
 
     st.markdown("### Best next roles")
-    st.markdown('<div class="ap-note">Top of your review queue by provisional review priority. Scores explain themselves on the Rank & triage page; they are not interview probabilities.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="ap-note">Top of your review queue by provisional review priority. Scores explain themselves on the Rank & shortlist page; they are not interview probabilities.</div>', unsafe_allow_html=True)
     top = [item for item in review_ranked if not item[1]["vetoed"]][:5]
     if not top:
         st.info("No active roles yet. Discover jobs to fill your queue.")
@@ -667,14 +667,33 @@ def _report_html(ctx, jobs: list[dict], followups: list[dict]) -> str:
     return build_html_report(jobs, channels=channels, followups=followups, status_labels=ctx.status_labels)
 
 
-# ---------------------------------------------------------------- Rank & triage
-def rank_and_triage(ctx, jobs: list[dict]) -> None:
+# ---------------------------------------------------------------- Rank & shortlist
+def _angle_explainer(ctx, positioning: dict) -> None:
+    """Short, plain explanation of the two application angles, with a way to Positioning."""
+    with st.container(border=True):
+        text_col, button_col = st.columns([0.78, 0.22], vertical_alignment="center")
+        primary, adjacent = positioning["primary"], positioning["adjacent"]
+        text_col.markdown(
+            "**Application angle** · how you present yourself for a role.  \n"
+            f"{primary['icon']} **{primary['label']}**: roles close to what you already do, so you lead with your direct experience.  \n"
+            f"{adjacent['icon']} **{adjacent['label']}**: roles next to your field (a career step or switch), so you lead with transferable skills.  \n"
+            "ApplyPath picks the angle from the posting's wording; *Both angles* shows every role."
+        )
+        text_col.caption("**Positioning** is where you set up the two angles: the job titles that belong to each, your headline and pitch, "
+                         "and which base CV to use. Your documents and answers then follow the angle of each role.")
+        if getattr(ctx, "navigate", None):
+            _go_button(ctx, "🧭 Open Positioning", "Positioning", key="rank_open_positioning")
+
+
+def rank_and_triage(ctx, jobs: list[dict], hidden_duplicates: list[dict] | None = None) -> None:
     preferences = load_ranking_preferences()
     ui.hero(
-        "Find · rank & triage",
-        "Rank your queue, veto the deal-breakers",
-        "Every saved role gets a transparent review-priority score from seven visible rules, a language gate, your deal-breakers, deadline detection and a posting integrity check.",
+        "Find · rank & shortlist",
+        "Decide which roles are worth your time",
+        "Every saved role gets a score from 0 to 100 that explains itself. Filter by stage and application angle, look at the list or the job cards, "
+        "then shortlist, drop or save roles for later.",
     )
+    st.caption("**How to use it:** 1. Filter the roles · 2. Check the score or the CV evidence · 3. Select roles and press ⭐ Shortlist, 🙅 Not interested or 🅿️ Save for later.")
     status_options = [status for status in ctx.status_labels if status not in {"submitted_verified"}]
     controls = st.columns([2.2, 1.4, 1, 1])
     selected_statuses = controls[0].multiselect(
@@ -688,6 +707,7 @@ def rank_and_triage(ctx, jobs: list[dict]) -> None:
     rows = ranked(ctx, jobs, set(selected_statuses) if selected_statuses else None)
     positioning = load_positioning()
     overrides = load_job_angles()
+    _angle_explainer(ctx, positioning)
     angle_filter = st.radio(
         "Application angle",
         ["Both angles", *ANGLE_IDS],
@@ -713,7 +733,11 @@ def rank_and_triage(ctx, jobs: list[dict]) -> None:
     if deadlines_only:
         rows = [item for item in rows if item[1]["deadline_days"] is not None and 0 <= item[1]["deadline_days"] <= 7]
 
-    if not rows:
+    view = st.radio("View", ["📋 Ranked list", "🃏 Job cards with CV evidence"], horizontal=True, key="rank_view",
+                    help="Same roles, two views: a sortable list with scores, or cards that show which skills the posting shares with your CV.")
+    if view != "📋 Ranked list" and getattr(ctx, "render_cards", None):
+        ctx.render_cards([job for job, _ in rows], hidden_duplicates)
+    elif not rows:
         st.info("No roles match these filters.")
     else:
         table = []
@@ -767,7 +791,7 @@ def rank_and_triage(ctx, jobs: list[dict]) -> None:
                              help="Out of every working list without deciding; they wait under Discover jobs → Saved for later."):
             from application_autopilot import saved_for_later
 
-            added = saved_for_later.park([int(job["id"]) for job in picked], reason="Rank & triage")
+            added = saved_for_later.park([int(job["id"]) for job in picked], reason="Rank & shortlist")
             st.toast(f"Saved {added} role(s) for later.")
             st.rerun()
 
@@ -827,7 +851,7 @@ def _ranking_preferences_editor(preferences: dict) -> None:
         default=preferences.get("excluded_job_types", []),
         accept_new_options=True,
         key="rank_pref_excluded_job_types",
-        help="These roles are hidden in Discover jobs and vetoed in Rank & triage. Add your own terms or clear the selection to disable exclusions.",
+        help="These roles are hidden in Discover jobs and vetoed in Rank & shortlist. Add your own terms or clear the selection to disable exclusions.",
     )
     target_seniority = st.selectbox(
         "Target seniority",
@@ -920,7 +944,7 @@ def followups_page(ctx, jobs: list[dict]) -> None:
         if st.button("Save", key="fu_settings_save", type="primary"):
             _fu.save_settings(weekly_goal=int(weekly), use_learned_timing=learned, ghost_after_days=int(ghost), auto_close_after_days=int(auto_close))
             st.rerun()
-        st.caption(f"Fixed waiting time and max follow-ups ({preferences['follow_up_days']} days · {preferences['max_follow_ups']}) live in Rank & triage preferences.")
+        st.caption(f"Fixed waiting time and max follow-ups ({preferences['follow_up_days']} days · {preferences['max_follow_ups']}) live in Rank & shortlist preferences.")
 
     profile = load_application_profile(database_path().parent)
     sender = str(profile.get("full_name") or " ".join(part for part in (profile.get("first_name"), profile.get("last_name")) if part) or "")
@@ -984,7 +1008,7 @@ def followups_page(ctx, jobs: list[dict]) -> None:
             } for row in ordered], hide_index=True, width="stretch")
         else:
             st.caption("No submitted or in-process applications yet.")
-        _go_button(ctx, "Change follow-up timing in ranking preferences", "Rank & triage", key="fu_prefs_link")
+        _go_button(ctx, "Change follow-up timing in ranking preferences", "Rank & shortlist", key="fu_prefs_link")
 
 
 def _record_reply_popover(ctx, job: dict, key: str) -> None:
@@ -1963,6 +1987,12 @@ def desk_angle_selector(ctx, job: dict, language: str) -> dict:
 
 
 def positioning_page(ctx, jobs: list[dict]) -> None:
+    st.info(
+        "**What is Positioning?** It decides how you present yourself for each role. Your **🔹 primary career profile** is for roles close "
+        "to what you already do. If you are also aiming at a neighbouring field, switch on the **🔸 adjacent-career profile**: it gets its own "
+        "job titles, headline, pitch and base CV. ApplyPath then picks the right angle for every role, and your CV, letter and answers follow it.",
+        icon="🧭",
+    )
     enabled_before = angles_enabled()
     enabled_now = st.toggle(
         "Use two application angles for career transitions",
@@ -2447,7 +2477,7 @@ def desk_batch(ctx, jobs: list[dict]) -> None:
     st.markdown("### 1 · Choose the roles to draft")
     st.caption("Claude drafts a tailored CV and motivation letter for each selected role, one after another, in the background. You can keep working or leave this page; marks on every job card show the progress.")
     if not eligible:
-        st.info("Shortlist roles first (Rank & triage or Match & shortlist). They appear here.")
+        st.info("Shortlist roles first (Rank & shortlist). They appear here.")
         return
     only_missing = st.toggle("Only roles without ready documents", value=True, key="batch_only_missing")
     rows_source = [job for job in eligible if not only_missing or states[int(job["id"])]["state"] in {"none", "failed", "partial"}]
