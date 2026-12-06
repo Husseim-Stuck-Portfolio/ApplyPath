@@ -27,6 +27,7 @@ SECRET_PATTERNS = (
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{30,}\b"),
     re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{15,}\b"),
     re.compile(r"\bsk-[A-Za-z0-9_-]{24,}\b"),
+    re.compile(r"\bsb_secret_[A-Za-z0-9_-]{16,}\b"),  # Supabase secret key: never in the repo
 )
 LOCAL_PATH_PATTERN = re.compile(r"(?:/Users/[^/\s]+/|/home/[^/\s]+/|[A-Za-z]:\\Users\\[^\\\s]+\\)", re.I)
 EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I)

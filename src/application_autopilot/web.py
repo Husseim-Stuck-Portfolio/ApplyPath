@@ -1375,6 +1375,60 @@ def _answer_review_table(entries: list[dict], catalog: dict, data_dir: Path, wid
     st.rerun()
 
 
+def _community_questions_box(entries: list[dict], data_dir: Path) -> None:
+    """Answer library: share question wording with the community and get the community's questions. Answers never leave."""
+    from application_autopilot import community_questions as community
+    from application_autopilot.community_contributions import CommunityContributionError, question_contribution_json
+    from application_autopilot.private_store import load_json, save_json
+
+    with st.container(border=True):
+        st.markdown("### 🌍 Share questions with the ApplyPath community")
+        st.success("🔒 **Your answers stay on this computer and are never shared.** Only the wording of the questions you pick, "
+                   "their language and category are sent, so other job seekers can prepare for them too. Employer names, "
+                   "links, dates, notes and your profile are never included.")
+        shared_before = set(load_json("community_shared.json", [], data_dir) or [])
+        labels = {
+            str(item.get("id")): ("✓ shared · " if str(item.get("id")) in shared_before else "") + f"{item.get('question', '')[:130]} · {item.get('language', 'English')}"
+            for item in entries if str(item.get("question") or "").strip() and item.get("source") != "community"
+        }
+        selected_ids = st.multiselect("Questions to share", list(labels), format_func=labels.get, key="community_question_selection",
+                                      placeholder="Pick the questions you were asked")
+        reviewed = st.checkbox("I checked these questions: no employer names, personal details or confidential wording.", key="community_question_reviewed")
+        selected = [item for item in entries if str(item.get("id")) in set(selected_ids)]
+        share_col, get_col = st.columns(2)
+        if not community.is_configured():
+            st.info("Community sharing is not switched on in this copy of ApplyPath yet. You can still download the questions as a file "
+                    "and suggest them on GitHub (New reusable question form).")
+            if selected:
+                try:
+                    share_col.download_button("⬇️ Download question-only file", data=question_contribution_json(selected),
+                                              file_name="applypath-community-questions.json", mime="application/json",
+                                              disabled=not reviewed, key="community_question_download", width="stretch")
+                except CommunityContributionError as exc:
+                    st.error(str(exc))
+        elif share_col.button(f"🌍 Share {len(selected)} question(s)", type="primary", disabled=not (selected and reviewed),
+                              key="community_share", width="stretch"):
+            try:
+                result = community.share_questions(selected)
+            except (CommunityContributionError, community.CommunityError) as exc:
+                st.error(str(exc))
+            else:
+                save_json("community_shared.json", sorted(shared_before | set(selected_ids)), data_dir)
+                st.success(f"Thank you! {result['shared']} question(s) sent for review" + (f", {result['already_known']} were already known" if result["already_known"] else "")
+                           + ". Once approved they reach everyone, and the next ApplyPath release includes them. Your answers stayed here.")
+        if community.is_configured() and get_col.button("⬇️ Get community questions", key="community_get", width="stretch",
+                                                        help="Adds questions other job seekers shared to your library, without answers. You answer them yourself."):
+            try:
+                added = community.add_to_library(community.fetch_questions(), data_dir)
+            except community.CommunityError as exc:
+                st.warning(str(exc))
+            else:
+                st.success(f"{added} new question(s) added to your library to answer." if added else "You already have every community question.")
+                if added:
+                    st.rerun()
+        st.caption("Shared questions are checked by the ApplyPath team before anyone else sees them.")
+
+
 def _answer_library_tab(jobs: list[dict] | None = None) -> None:
     _page_hero(
         "Reusable answers · you stay in control",
@@ -1401,6 +1455,12 @@ def _answer_library_tab(jobs: list[dict] | None = None) -> None:
         german_profile=german_profile,
         skill_terms=list(evidence.get("skills") or []),
     )
+    try:  # questions that ship with this release (collected from the community)
+        from application_autopilot.community_questions import add_bundled_questions
+
+        add_bundled_questions(data_dir)
+    except Exception:  # a damaged seed file must not break the library
+        pass
     catalog = load_answer_catalog(data_dir)
     entries = catalog["answers"]
     reusable_count = sum(bool(item.get("approved_for_reuse")) and bool(item.get("answer")) for item in entries)
@@ -1500,49 +1560,7 @@ def _answer_library_tab(jobs: list[dict] | None = None) -> None:
                         st.rerun()
                     except ValueError as exc:
                         st.error(str(exc))
-    with st.expander("Share generic question wording with the ApplyPath community", expanded=False):
-        st.caption("Choose questions you have actually seen. ApplyPath prepares a question-only JSON file for review; it never includes your answer, aliases, company, job ID, date, URL, notes, or candidate profile. Private custom category names are changed to Other.")
-        contribution_labels = {
-            str(item.get("id")): f"{item.get('question', '')[:130]} · {item.get('language', 'English')}"
-            for item in entries if str(item.get("question") or "").strip()
-        }
-        selected_question_ids = st.multiselect(
-            "Questions to prepare",
-            list(contribution_labels),
-            format_func=contribution_labels.get,
-            key="community_question_selection",
-        )
-        question_review_signature = tuple(sorted(
-            (str(item.get("id")), str(item.get("question") or ""), str(item.get("category") or ""), str(item.get("language") or "English"))
-            for item in entries if str(item.get("id")) in set(selected_question_ids)
-        ))
-        if st.session_state.get("community_question_review_signature") != question_review_signature:
-            st.session_state["community_question_review_signature"] = question_review_signature
-            st.session_state["community_question_reviewed"] = False
-        reviewed_for_sharing = st.checkbox(
-            "I reviewed each question and removed employer names, personal details, and wording copied from confidential material.",
-            key="community_question_reviewed",
-        )
-        selected_questions = [item for item in entries if str(item.get("id")) in set(selected_question_ids)]
-        contribution_text = ""
-        try:
-            from application_autopilot.community_contributions import CommunityContributionError, question_contribution_json
-
-            if selected_questions:
-                contribution_text = question_contribution_json(selected_questions)
-                st.json(json.loads(contribution_text))
-        except CommunityContributionError as exc:
-            st.error(str(exc))
-        st.caption("This only downloads a file to your browser. To share it, submit a pull request that adds its entries to data/questions/public_seed.json, or use the repository's New reusable question issue form. A GitHub account is needed to submit it; ApplyPath does not push or upload it for you.")
-        if contribution_text:
-            st.download_button(
-                "Download question-only contribution JSON",
-                data=contribution_text,
-                file_name="applypath-community-questions.json",
-                mime="application/json",
-                disabled=not reviewed_for_sharing,
-                key="community_question_download",
-            )
+    _community_questions_box(entries, data_dir)
     st.caption(f"Stored privately on this computer: {answer_catalog_path(data_dir)}. Answers never leave this computer.")
 
 

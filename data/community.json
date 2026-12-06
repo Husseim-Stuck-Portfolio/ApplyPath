@@ -1,0 +1,5 @@
+{
+  "_help": "Community question sharing. Fill in your Supabase project URL and publishable (public) key. See community/README.md. Both values are safe to publish: the database only allows adding pending questions and reading approved ones.",
+  "supabase_url": "",
+  "publishable_key": ""
+}
