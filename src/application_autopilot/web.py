@@ -2422,7 +2422,7 @@ def _sources_settings_tab() -> None:
 def _saved_for_later_tab(all_jobs: list[dict], entries: dict[str, dict]) -> None:
     """Discover jobs → Saved for later: postings you parked, to decide on later."""
     st.caption("Postings you found but are not ready to decide on. They stay in your local database, so duplicate checks still know them, "
-               "but they are taken out of every other list (New, Shortlist, Pipeline, Apply now…) until you bring them back.")
+               "but they are taken out of every other list (New, Shortlist, Application desk, Apply now…) until you bring them back.")
     by_id = {int(job["id"]): job for job in all_jobs}
     rows = [(by_id[int(key)], entry) for key, entry in entries.items() if int(key) in by_id]
     missing = [key for key in entries if int(key) not in by_id]
@@ -5131,7 +5131,7 @@ def _match_cards_view(jobs: list[dict], hidden_duplicates: list[dict] | None = N
         st.warning(evidence.get("reason", "Candidate evidence is unavailable. You can still organize jobs."))
     history_without_url = sum(not str(job.get("url") or "").strip() for job in jobs)
     if history_without_url:
-        st.caption(f"{history_without_url} imported historical tracker record(s) without URLs are kept in Pipeline history and left out of the cards.")
+        st.caption(f"{history_without_url} imported historical tracker record(s) without URLs are kept on the Application desk board and left out of the cards.")
     filtered = [job for job in jobs if str(job.get("url") or "").strip()]
     if not filtered:
         st.info("No roles match these filters. Use Discover jobs to collect postings.")
@@ -5153,13 +5153,87 @@ def _match_cards_view(jobs: list[dict], hidden_duplicates: list[dict] | None = N
     _render_hidden_duplicate_list(hidden_duplicates or [], "match")
 
 
-def _pipeline_board_tab(jobs: list[dict], hidden_duplicates: list[dict] | None = None) -> None:
-    st.markdown(
-        '<div class="autopilot-hero"><div class="autopilot-kicker">Your active search</div>'
-        '<h1>Move work through the pipeline</h1>'
-        '<p>Select job cards across lanes, then advance or move the whole batch with one click.</p></div>',
-        unsafe_allow_html=True,
+def _linkless_history_section(linkless_history: list[dict]) -> None:
+    """Old tracker records without the employer's link: review them, or acknowledge and archive them as rejected."""
+    from application_autopilot import history_archive
+    import pandas as pd
+
+    archived = history_archive.archived_ids()
+    open_records = [job for job in linkless_history if int(job["id"]) not in archived]
+    st.markdown(f"### 🗄️ Old records without a posting link · {len(open_records)}")
+    st.caption("These came from your Reactive Resume history without the employer's link, so they cannot be opened, applied to or synced. "
+               "Select them, confirm, and archive them: they are marked **Rejected** here (Reactive Resume is not changed), leave this list, "
+               "and stay in Job overview → Outcomes so the six-month reapplication check still knows them.")
+    if archived & {int(job["id"]) for job in linkless_history}:
+        st.caption(f"{len(archived & {int(job['id']) for job in linkless_history})} record(s) already archived.")
+    if not open_records:
+        st.success("Nothing left to archive.")
+        return
+    with st.expander(f"Review and archive {len(open_records)} record(s)", expanded=False):
+        rows = []
+        for job in open_records:
+            attempts = job.get("application_history") or []
+            rows.append({
+                "id": int(job["id"]),
+                "Select": False,
+                "Role": str(job.get("title") or "Role not listed"),
+                "Company": str(job.get("company") or "Company not listed"),
+                "Location": str(job.get("location") or ""),
+                "Stage": STATUS_LABELS.get(str(job.get("status") or ""), str(job.get("status") or "")),
+                "Applied": str((attempts[0].get("applied_on") if attempts else "") or "Not recorded"),
+            })
+        everything, version = web_pages.select_all_table_box("pipeline_linkless_select_all", f"Select all {len(rows)} records")
+        for row in rows:
+            row["Select"] = everything
+        history_edited = st.data_editor(
+            pd.DataFrame(rows).set_index("id"),
+            key=f"pipeline_linkless_history_editor_{version}",
+            hide_index=True,
+            width="stretch",
+            num_rows="fixed",
+            row_height=42,
+            column_order=["Select", "Role", "Company", "Location", "Stage", "Applied"],
+            column_config={
+                "Select": st.column_config.CheckboxColumn("Select"),
+                "Role": st.column_config.TextColumn("Role", disabled=True, width="large"),
+                "Company": st.column_config.TextColumn("Company", disabled=True, width="medium"),
+                "Location": st.column_config.TextColumn("Location", disabled=True),
+                "Stage": st.column_config.TextColumn("Stage", disabled=True),
+                "Applied": st.column_config.TextColumn("Applied", disabled=True),
+            },
+        )
+        chosen_ids = {int(job_id) for job_id, row in history_edited.iterrows() if bool(row.get("Select"))}
+        chosen = [job for job in open_records if int(job["id"]) in chosen_ids]
+        acknowledged = st.checkbox(
+            f"I understand these {len(chosen)} record(s) have no posting link. Archive them and mark them as rejected.",
+            key=f"pipeline_linkless_ack_{version}",
+            disabled=not chosen,
+        )
+        if st.button(f"🗄️ Archive {len(chosen)} record(s) as rejected", type="primary", disabled=not (chosen and acknowledged),
+                     key="pipeline_linkless_archive"):
+            count = history_archive.archive(chosen)
+            st.session_state["stage_move_notice"] = f"Archived {count} record(s) without a posting link and marked them as rejected."
+            st.rerun()
+        st.caption("Have the real link for one of them? Add it in Applications & insights instead; it then becomes a normal role.")
+
+
+def _application_desk_page(jobs: list[dict], hidden_duplicates: list[dict] | None = None) -> None:
+    """Apply → Application desk: the stage board and the one-role preparation in one place."""
+    _page_hero(
+        "Apply · from shortlist to submitted",
+        "Application desk",
+        "Everything you are applying to, in one place. The Board shows every role by stage: select several and move them together. "
+        "Prepare & apply takes one role (or a batch for Claude Code), creates its CV and letter from your own facts, "
+        "and opens the employer's form for you to check and send.",
     )
+    board_tab, prepare_tab = st.tabs(["🛤️ Board · every role by stage", "📝 Prepare & apply"])
+    with board_tab:
+        _pipeline_board_tab(jobs, hidden_duplicates)
+    with prepare_tab:
+        _application_desk_tab(jobs)
+
+
+def _pipeline_board_tab(jobs: list[dict], hidden_duplicates: list[dict] | None = None) -> None:
     web_pages.rxresume_sync_bar(PROJECT_ROOT, "pipeline")
     query = st.text_input("Find a role", placeholder="Search company, title or location", key="pipeline_board_query").casefold().strip()
     filtered = [
@@ -5168,6 +5242,9 @@ def _pipeline_board_tab(jobs: list[dict], hidden_duplicates: list[dict] | None =
     ]
     linkless_history = [job for job in filtered if not str(job.get("url") or "").strip()]
     linked_jobs = [job for job in filtered if str(job.get("url") or "").strip()]
+    from application_autopilot.history_archive import archived_ids
+
+    linkless_open = [job for job in linkless_history if int(job["id"]) not in archived_ids()]
     counts = {status: sum(job.get("status") == status for job in filtered) for status in STATUSES}
     summary = st.columns(7)
     summary[0].metric("New", counts["discovered"])
@@ -5176,7 +5253,7 @@ def _pipeline_board_tab(jobs: list[dict], hidden_duplicates: list[dict] | None =
     summary[3].metric("Preparing", counts["preparing"] + counts["ready_for_review"])
     summary[4].metric("Applied", counts["submitted_verified"] + counts["submission_unknown"])
     summary[5].metric("Hiring process", counts["screening"] + counts["interview"] + counts["offer"])
-    summary[6].metric("History · no original link", len(linkless_history))
+    summary[6].metric("Old records · no link", len(linkless_open), help="Imported without the employer's link. Archive them at the bottom of this tab.")
     if not filtered:
         st.info("No saved roles yet. Start with Discover jobs.")
         _render_hidden_duplicate_list(hidden_duplicates or [], "pipeline")
@@ -5202,63 +5279,8 @@ def _pipeline_board_tab(jobs: list[dict], hidden_duplicates: list[dict] | None =
         _render_integration_actions(selected, "pipeline")
         st.caption("“Advance one step” moves New → Review → Shortlisted → Preparing → Ready for review. Applied and closed roles need deliberate handling.")
     if linkless_history:
-        st.markdown("### Historical RxResume records without original links")
-        st.caption("These roles are in your local pipeline with their tracker stages and dates. Select rows to change their local stage or delete them. A real posting URL is required before opening, applying, or syncing.")
-        import pandas as pd
-
-        with st.expander(f"Review {len(linkless_history)} linkless historical record(s)", expanded=False):
-            rows = []
-            for job in linkless_history:
-                attempts = job.get("application_history") or []
-                rows.append({
-                    "id": int(job["id"]),
-                    "Select": False,
-                    "Role": str(job.get("title") or "Role not listed"),
-                    "Company": str(job.get("company") or "Company not listed"),
-                    "Location": str(job.get("location") or ""),
-                    "Stage": STATUS_LABELS.get(str(job.get("status") or ""), str(job.get("status") or "")),
-                    "Applied": str((attempts[0].get("applied_on") if attempts else "") or "Not recorded"),
-                    "Posting link": "Original link unavailable",
-                })
-            everything, version = web_pages.select_all_table_box("pipeline_linkless_select_all", f"Select all {len(rows)} records")
-            for row in rows:
-                row["Select"] = everything
-            history_frame = pd.DataFrame(rows).set_index("id")
-            history_edited = st.data_editor(
-                history_frame,
-                key=f"pipeline_linkless_history_editor_{version}",
-                hide_index=True,
-                width="stretch",
-                num_rows="fixed",
-                row_height=42,
-                column_order=["Select", "Role", "Company", "Location", "Stage", "Applied", "Posting link"],
-                column_config={
-                    "Select": st.column_config.CheckboxColumn("Select"),
-                    "Role": st.column_config.TextColumn("Role", disabled=True, width="large"),
-                    "Company": st.column_config.TextColumn("Company", disabled=True, width="medium"),
-                    "Location": st.column_config.TextColumn("Location", disabled=True),
-                    "Stage": st.column_config.TextColumn("Stage", disabled=True),
-                    "Applied": st.column_config.TextColumn("Applied", disabled=True),
-                    "Posting link": st.column_config.TextColumn("Posting link", disabled=True),
-                },
-            )
-            selected_history_ids = [int(job_id) for job_id, row in history_edited.iterrows() if bool(row.get("Select"))]
-            selected_history = [job for job in linkless_history if int(job["id"]) in selected_history_ids]
-            if selected_history:
-                _render_integration_actions(selected_history, "pipeline_history")
-    st.divider()
-    st.markdown("### Application safety")
-    st.caption("To mark a role as applied, open Rank & shortlist → the job card → Application history. Record it only after submitting on the employer’s site. A confirmation reference is optional; the app never submits applications.")
-    for job in filtered:
-        if job.get("status") in {"submitted_verified", "submission_unknown"}:
-            with st.expander(f"{job.get('title')} — {job.get('company')} · {STATUS_LABELS.get(job.get('status'), '')}"):
-                if str(job.get("url") or "").strip():
-                    st.link_button("Open employer posting ↗", job["url"])
-                else:
-                    st.caption("Original posting link unavailable; this is a historical tracker record.")
-                st.write("**Evidence reference:** " + (job.get("submission_evidence") or "Not recorded"))
-                for attempt in job.get("application_history", [])[:5]:
-                    st.caption(f"Applied {attempt['applied_on']}" + (f" · {attempt['evidence_reference']}" if attempt.get("evidence_reference") else ""))
+        _linkless_history_section(linkless_history)
+    st.caption("Record an application only after you sent it on the employer's site: open the job card → Application history. ApplyPath never submits for you.")
     _render_hidden_duplicate_list(hidden_duplicates or [], "pipeline")
 
 
@@ -5437,17 +5459,14 @@ def _source_adapter_cards() -> None:
 
 
 def _application_desk_tab(jobs: list[dict]) -> None:
-    _page_hero(
-        "Application workspace · one role at a time",
-        "Prepare, review, then apply",
-        "Choose one shortlisted role. The Python helper opens the employer site in a visible browser, can open one clearly labelled Apply action after you confirm it, fills only confirmed contact details, uploads the PDFs you select, and waits for your final review before submission.",
-    )
+    st.caption("Choose one shortlisted role. ApplyPath opens the employer site in a visible browser, fills only your confirmed contact details, "
+               "uploads the PDFs you choose and waits for your final review. You press Submit yourself.")
     jobs = [job for job in jobs if job.get("status") not in {"rejected", "not_interested", "closed"}]
     data_dir = database_path().parent
     profile = load_application_profile(data_dir)
     profile_ready = bool(profile.get("email") and (profile.get("full_name") or (profile.get("first_name") and profile.get("last_name"))))
     if not jobs:
-        st.info("There are no active positions ready for application preparation. Rejected and closed roles remain visible in Job overview and Pipeline outcomes.")
+        st.info("There are no active positions ready for application preparation. Rejected and closed roles remain visible in Job overview and on the Application desk board (Outcomes).")
         # Contact details don't depend on a job: keep them editable before the first role is saved.
         with st.expander("Contact details for application forms · review, edit or add", expanded=not profile_ready):
             web_pages.contact_details_editor(data_dir)
@@ -5503,7 +5522,7 @@ def _application_desk_tab(jobs: list[dict]) -> None:
         horizontal=True,
         key="desk_mode",
     )
-    if desk_mode.startswith("Batch"):
+    if desk_mode.startswith("Claude Code batch"):
         web_pages.desk_batch(desk_ctx_batch, jobs)
         return
     st.markdown("### Choose one role to prepare")
@@ -5511,7 +5530,7 @@ def _application_desk_tab(jobs: list[dict]) -> None:
     if linkless_eligible:
         st.info(f"{len(linkless_eligible)} historical role(s) have no original posting URL. They are excluded here until a real employer link is attached in Applications & insights.")
     if not eligible:
-        st.info("Shortlist a role in Rank & shortlist or move it to Prepare in Pipeline. It will appear here.")
+        st.info("Shortlist a role in Rank & shortlist or move it to Preparing on the Board tab. It will appear here.")
         st.button("Open your permanent answer library", on_click=_navigate, args=("Answer library",), key="application_desk_open_answer_library_empty")
         return
 
@@ -5863,7 +5882,7 @@ def _workflow_guide_tab() -> None:
         ),
         (
             "04 · Review and organize roles",
-            "Use **Job overview** to see all roles and their current stages. Use **Rank & shortlist** to compare job descriptions with evidence from your CV. Use **Pipeline** to move several selected jobs together, reject them, mark them not interested or remove local records.",
+            "Use **Job overview** to see all roles and their current stages. Use **Rank & shortlist** to compare job descriptions with evidence from your CV. Use the board in **Application desk** to move several selected jobs together, reject them, mark them not interested or remove local records.",
             "Yellow means possible duplicate; check the employer, title, location and posting date before keeping both. A recent application color takes priority: green for less than two months, red from two to less than six months. Blue means a role is in your pipeline but you have not applied. These colors are review cues; your explicit rejection and six-month reapply checks still control the workflow.",
         ),
         (
@@ -5929,8 +5948,7 @@ def _workflow_guide_tab() -> None:
         {"Section": "Find", "Tab": "Discover jobs → Saved for later", "Purpose": "Postings you found but are not ready to decide on: kept out of every working list, with a reminder date and a note, until you bring them back or drop them."},
         {"Section": "Find", "Tab": "Rank & shortlist", "Purpose": "Ranked list or job cards with CV evidence; transparent review-priority score, deal-breakers, language gate, deadlines and posting integrity; batch shortlist."},
         {"Section": "Find", "Tab": "Job overview", "Purpose": "One searchable table of all roles with stage, application date, color signal and tracker state."},
-        {"Section": "Apply", "Tab": "Pipeline", "Purpose": "Move multiple roles together, review outcomes, reject or remove local records."},
-        {"Section": "Apply", "Tab": "Application desk", "Purpose": "Batch mode: select several roles, Claude drafts CV + letter for each in a background queue, you review, edit and approve PDFs. Detail mode: integrity gate, brief, PDFs, ATS check and the one-job command."},
+        {"Section": "Apply", "Tab": "Application desk", "Purpose": "Board: every role by stage; move several together, reject or archive old records. Prepare & apply · batch mode: select several roles, Claude drafts CV + letter for each in a background queue, you review, edit and approve PDFs. Detail mode: integrity gate, brief, PDFs, ATS check and the one-job command."},
         {"Section": "Apply", "Tab": "Apply now", "Purpose": "Every role with a reviewed CV and letter, in your order. Reorder, tick the ones to send and start them one after another in Terminal with the usual APPLY/SUBMIT confirmations."},
         {"Section": "Apply", "Tab": "Answer library", "Purpose": "Keep bilingual application answers, review new questions and approve exact reuse."},
         {"Section": "Apply", "Tab": "Follow-ups", "Purpose": "Silent applications and finished interviews with editable follow-up / thank-you drafts. You send them yourself."},
@@ -5965,13 +5983,13 @@ def _clear_pending_duplicate_selection() -> None:
 NAV_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ("Home", (("Command center", "🏠"), ("How it works", "📘"))),
     ("Find", (("Discover jobs", "🔎"), ("Rank & shortlist", "🎯"), ("Job overview", "🗂️"))),
-    ("Apply", (("Pipeline", "🛤️"), ("Application desk", "📝"), ("Apply now", "🚀"), ("Answer library", "💬"), ("Follow-ups", "⏰"), ("Interview prep", "🎤"))),
+    ("Apply", (("Application desk", "📝"), ("Apply now", "🚀"), ("Answer library", "💬"), ("Follow-ups", "⏰"), ("Interview prep", "🎤"))),
     ("Grow", (("Applications & insights", "📈"), ("Reports & salary", "📊"), ("Skill intelligence", "🧠"))),
     ("Setup", (("Positioning", "🧭"), ("Candidate profile", "👤"), ("Sources & settings", "⚙️"), ("Connections", "🔌"), ("System & sync", "🛠️"))),
 )
 PAGE_NAMES = tuple(name for _, pages in NAV_SECTIONS for name, _ in pages)
 PAGE_ALIASES = {"Overview": "Command center", "Infrastructure": "System & sync", "Saved for later": "Discover jobs",
-                "Rank & triage": "Rank & shortlist", "Match & shortlist": "Rank & shortlist"}
+                "Rank & triage": "Rank & shortlist", "Match & shortlist": "Rank & shortlist", "Pipeline": "Application desk"}
 
 
 def _page_slug(name: str) -> str:
@@ -6196,7 +6214,7 @@ def main() -> None:
         followups_due = 0
     badges = {
         "Rank & shortlist": counts["discovered"] + counts["reviewing"],
-        "Pipeline": counts["shortlisted"] + counts["preparing"] + counts["ready_for_review"],
+        "Application desk": counts["shortlisted"] + counts["preparing"] + counts["ready_for_review"],
         "Follow-ups": followups_due,
         "Interview prep": counts["interview"],
         "Discover jobs": len(saved_for_later.due(later_entries)),
@@ -6233,20 +6251,18 @@ def main() -> None:
 
     if page == "Command center":
         web_pages.command_center(ctx, jobs, len(hidden_duplicates), rx_snapshot)
-    elif page == "How it works":
-        _workflow_guide_tab()
     elif page == "Job overview":
         _job_overview_tab(all_jobs)
+    elif page == "How it works":
+        _workflow_guide_tab()
     elif page == "Applications & insights":
         _application_insights_tab(rx_snapshot)
     elif page == "Discover jobs":
         _discovery_workspace_tab(rx_snapshot, all_jobs, later_entries)
     elif page == "Rank & shortlist":
         web_pages.rank_and_triage(ctx, jobs, hidden_duplicates)
-    elif page == "Pipeline":
-        _pipeline_board_tab(jobs, hidden_duplicates)
     elif page == "Application desk":
-        _application_desk_tab(jobs)
+        _application_desk_page(jobs, hidden_duplicates)
     elif page == "Apply now":
         web_pages.apply_now_page(ctx, jobs)
     elif page == "Answer library":

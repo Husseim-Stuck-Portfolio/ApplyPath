@@ -529,7 +529,7 @@ def command_center(ctx, jobs: list[dict], hidden_duplicate_count: int, rx_snapsh
             "- **GitHub:** only needed if you choose to share a reviewed question contribution with the community. Employer websites may require their own sign-in."
         )
     if hidden_duplicate_count:
-        st.caption(f"{hidden_duplicate_count} duplicate listing(s) are hidden from these totals. Restore them from Pipeline.")
+        st.caption(f"{hidden_duplicate_count} duplicate listing(s) are hidden from these totals. Restore them from the Application desk board.")
 
     ui.stat_row([
         ("To review", to_review, "new + reviewing", "🔎", "blue"),
@@ -1140,7 +1140,7 @@ def _interview_calendar(ctx, jobs: list[dict], interviews: list[dict], log: dict
     _interview_history(ctx, jobs, marks)
     jobs_by_id = {int(job["id"]): job for job in jobs}
     open_rows = [row for row in interviews if row["open"]]
-    st.caption("Every interview marked on a role card (⭐/🎤 buttons on Pipeline, Apply now, Command center, Follow-ups…). The date can stay empty until it is known.")
+    st.caption("Every interview marked on a role card (⭐/🎤 buttons on Application desk, Apply now, Command center, Follow-ups…). The date can stay empty until it is known.")
     left, right = st.columns([0.7, 0.3], vertical_alignment="center")
     dated = [row for row in open_rows if row.get("date")]
     right.download_button("📅 Add to my calendar (.ics)", _role_marks.ics_calendar(interviews), file_name="interviews.ics", mime="text/calendar",
