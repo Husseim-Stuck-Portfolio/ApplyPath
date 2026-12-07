@@ -2168,6 +2168,70 @@ def _candidate_tab(jobs: list[dict]) -> None:
             st.caption("No exact skill phrases from the selected CV have appeared in saved job text yet.")
 
 
+def add_skill_to_master_cv(skill: str, german: str = "") -> bool:
+    """Add a skill you confirmed to your CV skills (the local profile Hirondesk uses for matching, CVs,
+    cover letters and answers). The archived master CV file itself is not edited. Returns False if it was already there."""
+    skill = " ".join(str(skill or "").split())[:120]
+    if not skill:
+        return False
+    overrides = load_skill_overrides()
+    if any(str(item.get("english") or "").casefold() == skill.casefold() for item in overrides["added"]):
+        return False
+    overrides["removed"] = [item for item in overrides["removed"] if item.casefold() != skill.casefold()]
+    overrides["added"].append({"english": skill, "german": " ".join(str(german or "").split())[:120]})
+    save_skill_overrides(overrides)
+    return True
+
+
+@st.dialog("Add this skill to your master CV")
+def _skill_add_dialog(skill: str, postings: int) -> None:
+    st.markdown(f"**{html_lib.escape(skill)}** is asked for in {postings} saved posting(s) but is not in your CV yet.")
+    st.caption("Once added, Hirondesk uses it in matching, tailored CVs, cover letters and drafted answers for future applications. "
+               "Your archived master CV file is not changed, and you can remove the skill again under Setup → Profile.")
+    german = st.text_input("German wording (optional)", key="skill_add_german", placeholder="Leave empty to use the same word")
+    sure = st.checkbox("I confirm this is my skill and I can show it in an interview", key="skill_add_sure")
+    if st.button(f"➕ Add {skill} to my master CV", type="primary", disabled=not sure, width="stretch", key="skill_add_confirm"):
+        add_skill_to_master_cv(skill, german)
+        for key in ("skill_add_german", "skill_add_sure"):
+            st.session_state.pop(key, None)
+        st.session_state["skill_added_notice"] = skill
+        st.rerun()
+
+
+def _skill_add_section(gap_rows: list[dict], added: list[dict]) -> None:
+    """Skills postings ask for that your CV does not show: a plus adds the ones you know to your master CV."""
+    st.markdown("### ➕ Add skills you know to your master CV")
+    st.markdown('<div class="autopilot-section-note">These skills appear in your saved postings but not in your CV. If you already know one, '
+                'press its plus: it is added to your CV skills and used in future applications.</div>', unsafe_allow_html=True)
+    notice = st.session_state.pop("skill_added_notice", "")
+    if notice:
+        st.success(f"{notice} is now in your master CV skills and will be used in future applications.")
+    added_names = {str(item.get("english") or "").casefold() for item in added}
+    gap_rows = [row for row in gap_rows if row["skill"].casefold() not in added_names]
+    if not gap_rows:
+        st.info("Every skill your saved postings ask for is already in your CV.")
+    else:
+        show_all = len(gap_rows) <= 24 or st.toggle(f"Show all {len(gap_rows)} skills", key="skill_add_show_all")
+        visible = gap_rows if show_all else gap_rows[:24]
+        for start in range(0, len(visible), 4):
+            columns = st.columns(4)
+            for column, row in zip(columns, visible[start:start + 4]):
+                if column.button(f"➕ {row['skill']} · {row['postings']}", key=_stable_widget_key("skill_add", row["skill"]), width="stretch",
+                                 help=f"Asked for in {row['postings']} posting(s). Add it to your master CV if you know it."):
+                    _skill_add_dialog(row["skill"], row["postings"])
+        st.caption("The number is how many saved postings ask for the skill.")
+    if added:
+        with st.expander(f"Skills you added to your master CV · {len(added)}"):
+            st.markdown("".join(f'<span class="autopilot-chip">{html_lib.escape(str(item.get("english") or ""))}</span>' for item in added),
+                        unsafe_allow_html=True)
+            undo = st.selectbox("Remove one again", [str(item.get("english") or "") for item in added], key="skill_add_undo_pick")
+            if st.button("Remove from my master CV", key="skill_add_undo"):
+                overrides = load_skill_overrides()
+                overrides["added"] = [item for item in overrides["added"] if item.get("english") != undo]
+                save_skill_overrides(overrides)
+                st.rerun()
+
+
 def _skill_intelligence_tab(jobs: list[dict]) -> None:
     _page_hero(
         "Market signals · personal growth",
@@ -2242,6 +2306,10 @@ def _skill_intelligence_tab(jobs: list[dict]) -> None:
                     st.markdown(f"**{row['postings']}** postings  ·  **{row['mentions']}** mentions")
                     if row["required_mentions"]:
                         st.caption(f"{row['required_mentions']} mention(s) appear near explicit requirement wording.")
+                    if row["skill"].casefold() in {str(item.get("english") or "").casefold() for item in load_skill_overrides()["added"]}:
+                        st.success("In your master CV")
+                    elif st.button("➕ I know this · add to my master CV", key=_stable_widget_key("skill_add_card", row["skill"]), width="stretch"):
+                        _skill_add_dialog(row["skill"], row["postings"])
                     if record.get("focus"):
                         st.success("On your focus plan")
                     elif st.button("Add to learning focus", key=_stable_widget_key("focus_skill", row["skill"]), width="stretch"):
@@ -2251,6 +2319,8 @@ def _skill_intelligence_tab(jobs: list[dict]) -> None:
                         st.rerun()
     else:
         st.info("No repeated demand gaps surfaced in this posting set. If the descriptions are complete, you can still add a skill to track manually below.")
+
+    _skill_add_section(gap_rows, load_skill_overrides()["added"])
 
     st.markdown("### Gap heatmap")
     st.markdown('<div class="autopilot-section-note">Every catalogued skill found in these postings, grouped by area. Colour shows CV evidence, intensity shows how many postings ask for it. Dashed cells are your highest-leverage learning targets.</div>', unsafe_allow_html=True)
