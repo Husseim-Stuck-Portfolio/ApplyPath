@@ -4,11 +4,20 @@ Notable project changes are recorded here. Each version is published as a GitHub
 
 ## Unreleased
 
+## 0.1.2 — 2026-12-07
+
+- Added import of job postings published as PDF files from a URL.
+- Clarified deadline badges for jobs due today and tomorrow.
 - Fixed search settings (role families, countries, places, work mode, phrases, sources) being undone by an older browser tab: settings are now saved when you change them, not whenever a tab shows different values.
 - Removed the "Select all" row from the country list; pressing Enter could add every country.
 - Added the version, **Check for updates** and **Quit** at the bottom of the sidebar.
 - Launching ApplyPath while it already runs now reopens the page instead of starting a second copy.
 - Copies installed from a release ZIP (without Git) now know their version and update with the **Update** button too: it downloads the release ZIPs from GitHub, stops if code files were changed by hand, and restores the previous version if anything fails.
+
+## 0.1.1 — 2026-12-06
+
+- Pasted job links stay in the import table while you edit it.
+- Applications you confirmed by hand no longer appear in the uncertain queue.
 
 ## 0.1.0 — 2026-12-04
 
