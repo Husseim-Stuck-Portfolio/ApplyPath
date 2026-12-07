@@ -187,6 +187,47 @@ def select_all_table_box(box_key: str, label: str = "Select all", container=None
     return bool(value), int(st.session_state.get(version_key, 0))
 
 
+def _table_box_changed(base: str, column: str) -> None:
+    """A select-all box above an editable table changed: keep what you already typed in the table, then set the column."""
+    version = int(st.session_state.get(f"{base}__version", 0))
+    edits = (st.session_state.get(f"{base}_{version}") or {}).get("edited_rows", {}) or {}
+    carried = st.session_state.setdefault(f"{base}__carried", {})
+    for position, changes in edits.items():
+        carried.setdefault(int(position), {}).update(changes)
+    forced = st.session_state.setdefault(f"{base}__forced", {})
+    forced[column] = bool(st.session_state.get(f"{base}__all_{column}"))
+    for changes in carried.values():
+        changes.pop(column, None)
+    st.session_state[f"{base}__version"] = version + 1
+
+
+def table_select_all(base: str, rows: list[dict], boxes: list[tuple[str, str]], container=None) -> str:
+    """'Select all' boxes for the tick columns of an editable table (st.data_editor). Changes `rows` in place so the table
+    shows your earlier edits plus the ticked columns, and returns the key to give the table. `boxes` is [(column, label)]."""
+    target = container or st
+    columns = target.columns(len(boxes)) if len(boxes) > 1 else [target]
+    for column_slot, (column, label) in zip(columns, boxes):
+        column_slot.checkbox(f"{label} ({len(rows)})", key=f"{base}__all_{column}", on_change=_table_box_changed, args=(base, column),
+                             help="Tick to select this column in every row of the table, untick to clear it. You can still change single rows afterwards.")
+    carried = st.session_state.get(f"{base}__carried", {})
+    forced = st.session_state.get(f"{base}__forced", {})
+    for position, row in enumerate(rows):
+        for column, value in forced.items():
+            if column in row:
+                row[column] = value
+        for column, value in (carried.get(position) or {}).items():
+            if column in row:
+                row[column] = value
+    return f"{base}_{int(st.session_state.get(f'{base}__version', 0))}"
+
+
+def table_select_all_reset(base: str, columns: list[str]) -> None:
+    """After the table was saved: forget carried edits and untick the boxes."""
+    for key in (f"{base}__carried", f"{base}__forced", *(f"{base}__all_{column}" for column in columns)):
+        st.session_state.pop(key, None)
+    st.session_state[f"{base}__version"] = int(st.session_state.get(f"{base}__version", 0)) + 1
+
+
 # ---------------------------------------------------------------- stars and interview markers (every role card)
 def star_marker(job: dict, marks: dict | None = None) -> str:
     """Hidden marker that tints the surrounding bordered card light orange, plus the ⭐ label."""
@@ -3652,8 +3693,9 @@ def answer_drafting_section(ctx, entries: list[dict], jobs: list[dict]) -> None:
             "Status": "Draft to review" if item.get("answer") else "Unanswered",
             "id": item["id"],
         } for item in draftable]
+        draft_key = table_select_all("answer_draft_editor", rows, [("Draft", "Select all")])
         edited = st.data_editor(
-            rows, hide_index=True, width="stretch", key="answer_draft_editor",
+            rows, hide_index=True, width="stretch", key=draft_key,
             disabled=["Question", "Category", "Language", "Status"],
             column_config={"Draft": st.column_config.CheckboxColumn("Draft", width="small"), "Question": st.column_config.TextColumn(width="large"), "id": None},
         )
@@ -3704,7 +3746,7 @@ def answer_drafting_section(ctx, entries: list[dict], jobs: list[dict]) -> None:
             saved = save_answer_drafts({key: {k: v for k, v in value.items() if k != "writing"} for key, value in drafts.items()})
             needs_you = sum(1 for value in drafts.values() if value["needs_user_input"] or not value["answer"])
             st.success(f"Saved {len(saved) - needs_you} draft answer(s) for your review" + (f"; {needs_you} need your own facts" if needs_you else "") + ". Open the Review queue below to edit and approve them.")
-            st.session_state.pop("answer_draft_editor", None)
+            table_select_all_reset("answer_draft_editor", ["Draft"])
             st.rerun()
 
 

@@ -1175,9 +1175,9 @@ def _answer_translation_queue(entries: list[dict], catalog: dict, data_dir: Path
                     "English answer": str(pair["source"].get("answer") or ""),
                     "German row": str(pair["target"].get("question") or ""),
                 } for pair in german_sources]
-                frame = pd.DataFrame(selection_rows).set_index("id")
                 generation = int(st.session_state.get("answer_translation_batch_generation", 0))
-                table_key = f"answer_translation_batch_table_{generation}"
+                table_key = web_pages.table_select_all(f"answer_translation_batch_table_{generation}", selection_rows, [("Translate", "Select all")])
+                frame = pd.DataFrame(selection_rows).set_index("id")
                 edited = st.data_editor(
                     frame,
                     key=table_key,
@@ -1293,6 +1293,13 @@ def _answer_review_table(entries: list[dict], catalog: dict, data_dir: Path, wid
             "Remove": False,
             "Confirm accurate + approve exact-match reuse": bool(entry.get("approved_for_reuse")),
         })
+    approve_column, remove_column = "Confirm accurate + approve exact-match reuse", "Remove"
+    editor_key = web_pages.table_select_all(widget_key, rows, [(approve_column, "Select all answered · approve"), (remove_column, "Select all · remove")])
+    if (st.session_state.get(f"{widget_key}__forced") or {}).get(approve_column):
+        # "approve all" only ticks rows that have an answer (or Leave blank); empty ones cannot be approved
+        for row in rows:
+            if not (str(row.get("Answer") or "").strip() or row.get("Leave blank")):
+                row[approve_column] = False
     frame = pd.DataFrame(rows).set_index("id")
     column_order = [
         "Question phrasings", "Answer", "Leave blank", "Options", "Category", "Language", "Source", "Translation status", "Translation source answer", "Review notes", "Review state", "Remove",
@@ -1300,7 +1307,7 @@ def _answer_review_table(entries: list[dict], catalog: dict, data_dir: Path, wid
     ]
     edited = st.data_editor(
         frame,
-        key=widget_key,
+        key=editor_key,
         hide_index=True,
         width="stretch",
         num_rows="fixed",
@@ -1396,6 +1403,7 @@ def _answer_review_table(entries: list[dict], catalog: dict, data_dir: Path, wid
     except ValueError as exc:
         st.error(str(exc))
         return
+    web_pages.table_select_all_reset(widget_key, [approve_column, remove_column])
     st.success(f"Your changes are saved locally. {len(remove_ids)} question group(s) removed. Only checked, answered rows are available for exact-match reuse.")
     st.rerun()
 
