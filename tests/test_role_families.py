@@ -45,6 +45,23 @@ class RoleFamilyTests(unittest.TestCase):
         self.assertEqual(search_preferences.restore_builtin_families(), 1)
         self.assertIn("gis-geodata", self.ids())
 
+    def test_phrases_are_unique_whatever_their_case(self):
+        from application_autopilot.search_preferences import unique_phrases
+
+        self.assertEqual(unique_phrases(["Data Scientist", " data scientist ", "", "GIS Analyst", "Data scientist"]),
+                         ["Data Scientist", "GIS Analyst"])
+
+    def test_titles_follow_the_languages_of_the_countries_searched(self):
+        from application_autopilot.search_preferences import family_languages, family_terms
+
+        self.assertIsNone(family_languages([]))  # no country yet: every language
+        self.assertEqual(family_languages(["de", "AT"]), {"en", "de", "any"})
+        german = family_terms(["data-analytics"], family_languages(["DE"]))
+        self.assertIn("Data Analyst", german)
+        self.assertIn("Datenanalyst", german)
+        self.assertNotIn("Analyste de données", german)
+        self.assertIn("Analyste de données", family_terms(["data-analytics"]))
+
     def test_family_needs_a_name_and_a_title(self):
         with self.assertRaises(ValueError):
             search_preferences.add_custom_family("", ["Data Analyst"])

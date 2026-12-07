@@ -5,6 +5,8 @@ Notable project changes are recorded here. Each version is published as a GitHub
 ## Unreleased
 
 - **Changed** the sidebar logo: larger and centred.
+- **Fixed** Discover jobs crashing (duplicate key `scan_term_…`) when two chosen job families list the same title in a different case, such as "Data Scientist" and "Data scientist".
+- **Changed** job families: only titles in English and the languages of the countries you are looking in are added (German for Germany and Austria, French for France…); every language when no country is chosen. Creating and deleting families moved under a "Manage job families" switch, so the list of families no longer looks like the selection.
 
 ## 0.2.1 — 2026-12-07
 

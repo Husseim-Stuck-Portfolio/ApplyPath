@@ -48,6 +48,36 @@ class DiscoverSettingsTests(unittest.TestCase):
         app.multiselect(key="discovery_search_countries").set_value(["DE", "AT"]).run()
         app.radio(key="discovery_work_mode").set_value("onsite_remote").run()
 
+    def test_every_family_at_once_shows_each_phrase_once(self):
+        # Two families list "Data Scientist" and "Data scientist": one checkbox, not a duplicate-key crash.
+        from application_autopilot.search_preferences import load_role_families
+
+        app = self.tab()
+        app.multiselect(key="discovery_role_families").set_value([str(item["id"]) for item in load_role_families()]).run()
+        self.assertFalse(app.exception, [item.value for item in app.exception])
+        labels = [box.label.casefold() for box in app.checkbox if box.key and box.key.startswith("scan_term")]
+        self.assertEqual(len(labels), len(set(labels)))
+        self.assertIn("data scientist", labels)
+
+    def phrases(self, app: AppTest) -> list[str]:
+        return [box.label for box in app.checkbox if box.key and box.key.startswith("scan_term")]
+
+    def test_countries_choose_the_languages_of_family_titles(self):
+        app = self.tab()
+        app.multiselect(key="discovery_search_countries").set_value(["DE"]).run()
+        app.multiselect(key="discovery_role_families").set_value(["data-analytics"]).run()
+        self.assertIn("Datenanalyst", self.phrases(app))
+        self.assertNotIn("Analyste de données", self.phrases(app))
+        self.assertIn("Datenanalyst", self.saved()["selected_search_phrases"])
+
+        app.multiselect(key="discovery_search_countries").set_value(["FR"]).run()
+        self.assertFalse(app.exception, [item.value for item in app.exception])
+        self.assertIn("Analyste de données", self.phrases(app))
+        self.assertNotIn("Datenanalyst", self.phrases(app))
+        saved = self.saved()["selected_search_phrases"]
+        self.assertIn("Analyste de données", saved)  # the new language's titles come ticked
+        self.assertNotIn("Datenanalyst", saved)
+
     def test_an_old_tab_does_not_overwrite_choices_made_in_another_tab(self):
         old_tab = self.tab()
         new_tab = self.tab()
