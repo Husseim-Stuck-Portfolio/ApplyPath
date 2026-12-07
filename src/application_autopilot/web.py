@@ -4745,7 +4745,7 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
     with st.expander("Import web results with AI or Python", expanded=False):
         if st.session_state.pop("ai_job_scrape_consent_reset", False):
             st.session_state["ai_job_scrape_consent"] = False
-        st.caption("Paste or type several original employer posting links into the table. Python opens only those public pages, checks robots.txt, blocks private network addresses, and does not sign in or scrape Google result pages. After your consent, the selected AI provider extracts job fields from the page text; results appear as selectable discovery cards and are not saved until you choose Add to pipeline or Shortlist.")
+        st.caption("Paste or type links to public employer postings into the table. AI extraction supports HTML pages and PDFs with selectable text. Python checks robots.txt, blocks private network addresses, and does not sign in or scrape Google result pages. After your consent, the selected AI provider extracts job fields from the page text; results appear as selectable discovery cards and are not saved until you choose Add to pipeline or Shortlist.")
         st.markdown("### Add several job links")
         initial_link_rows = [{"Posting URL": ""} for _ in range(5)]
         edited_link_table = st.data_editor(
@@ -4837,7 +4837,7 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
                 _navigate("Connections")
                 st.rerun()
         else:
-            st.caption(f"For each link, Python fetches the allowed public page and {ai_provider_name} receives up to 32,000 characters of visible posting text. No candidate profile is included. Job details stay in this local discovery preview until you select them for the pipeline. Calls run one at a time with a short pause.")
+            st.caption(f"For each link, Python fetches the allowed public posting and {ai_provider_name} receives up to 32,000 characters of visible posting text. No candidate profile is included. Job details stay in this local discovery preview until you select them for the pipeline. Calls run one at a time with a short pause.")
 
         ai_col, python_col = st.columns([2, 1])
         if ai_col.button(
