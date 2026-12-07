@@ -722,7 +722,7 @@ def command_center(ctx, jobs: list[dict], hidden_duplicate_count: int, rx_snapsh
                 st.markdown(f"**{ui.esc(job.get('title') or 'Untitled role')}** · {ui.esc(job.get('company') or 'Company not listed')}")
                 chips = [ui.pill(result["band"], result["tone"]), angle_pill(angle_for(job)), ui.pill(_status(ctx, job), "grey"), ui.pill(result["location_label"], "blue", "📍"), mark_pills(job, marks)]
                 if result["deadline_days"] is not None and result["deadline_days"] >= 0:
-                    chips.append(ui.pill(f"Deadline in {result['deadline_days']}d", "yellow", "⏰"))
+                    chips.append(ui.deadline_pill(result["deadline_days"]))
                 chips += [ui.pill(skill, "green", "✓") for skill in result["strengths"][:4]]
                 chips += [ui.pill(gap, "red", "△") for gap in result["gaps"][:3]]
                 st.markdown("".join(chips), unsafe_allow_html=True)
@@ -3554,7 +3554,7 @@ def apply_now_page(ctx, jobs: list[dict]) -> None:
                 if direct:
                     chips.append(ui.pill("direct link · " + (_urlsplit(direct).hostname or ""), "blue", "🔗"))
                 if rank["deadline_days"] is not None and rank["deadline_days"] >= 0:
-                    chips.append(ui.pill(f"Deadline in {rank['deadline_days']}d", "yellow", "⏰"))
+                    chips.append(ui.deadline_pill(rank["deadline_days"]))
                 if state["drafts"].get("unanswered"):
                     chips.append(ui.pill(f"{state['drafts']['unanswered']} question(s) need answers", "red", "❓"))
                 st.markdown("".join(chip for chip in chips if chip), unsafe_allow_html=True)

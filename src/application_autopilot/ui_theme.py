@@ -194,6 +194,16 @@ def hero(kicker: str, title: str, description: str, stats: list[tuple[str, str]]
     )
 
 
+def deadline_pill(days: int) -> str:
+    if days == 0:
+        label = "Deadline TODAY"
+    elif days == 1:
+        label = "Deadline tomorrow"
+    else:
+        label = f"Deadline in {days}d"
+    return pill(label, "yellow", "⏰")
+
+
 def pill(label: str, tone: str = "grey", icon: str = "") -> str:
     background, colour, border = TONES.get(tone, TONES["grey"])
     return f'<span class="ap-pill" style="background:{background};color:{colour};border-color:{border}">{esc(icon + " " if icon else "")}{esc(label)}</span>'

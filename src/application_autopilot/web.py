@@ -9,7 +9,9 @@ from application_autopilot.filesystem_security import restrict_file_descriptor
 import platform
 import re
 import shutil
+import signal
 import tempfile
+import threading
 import time
 from io import StringIO
 from datetime import date, datetime, timedelta, timezone
@@ -82,6 +84,7 @@ from application_autopilot.sources import (
     scrape_job_posting_url,
 )
 from application_autopilot import ui_theme as ui
+from application_autopilot import launcher
 from application_autopilot import self_update
 from application_autopilot import update as app_update
 from application_autopilot import web_pages
@@ -447,6 +450,18 @@ def _load_local_settings() -> dict:
     if not isinstance(value.get("place_radii_km", {}), dict):
         value["place_radii_km"] = {}
     return value
+
+
+def _save_setting_changes(**changes) -> None:
+    """Save only these keys, on top of the latest file.
+
+    Widgets call this from on_change, i.e. only when the user changes them in this tab. Saving whenever a
+    widget differs from the file let an old tab, reconnecting with its old values, undo choices made in
+    another tab.
+    """
+    settings = _load_local_settings()
+    settings.update(changes)
+    _save_local_settings(settings)
 
 
 def _preferred_ai_provider() -> str:
@@ -3888,7 +3903,7 @@ def _render_job_card(job: dict, evidence: dict | None = None, *, namespace: str 
                     if integrity["verdict"] in {"caution", "suspicious"}:
                         signal_chips.append(ui.pill(f"Integrity: {integrity['verdict']}", "red" if integrity["verdict"] == "suspicious" else "yellow", "🛡️"))
                     if rank["deadline_days"] is not None and rank["deadline_days"] >= 0:
-                        signal_chips.append(ui.pill(f"Deadline in {rank['deadline_days']}d", "yellow", "⏰"))
+                        signal_chips.append(ui.deadline_pill(rank["deadline_days"]))
                     signal_chips.extend(ui.pill(item, "red", "⛔") for item in rank["vetoes"][:2])
                     st.markdown("".join(signal_chips), unsafe_allow_html=True)
                 except Exception:  # signals are advisory; never block the card
@@ -4564,8 +4579,29 @@ def _rxresume_phone_sync_panel() -> None:
                        "Add them from Applications & insights.")
 
 
-def _apply_family_selection(settings: dict, previous_families: list[str], selected_families: list[str], old_terms: set[str]) -> None:
-    """Add the titles of newly chosen families to the search phrases and drop those of families taken away."""
+def _save_places(place_values: list[str]) -> None:
+    """Saved as IDs (or the name of a custom place); the first one also fills the older preferred_location."""
+    places = resolve_selected_places(place_values)
+    _save_setting_changes(
+        selected_search_places=[
+            str(place.get("id")) if str(place.get("kind")) != "custom" else str(place.get("name")) for place in places
+        ],
+        preferred_location=str(places[0].get("name") or "") if places else "",
+    )
+
+
+def _save_place_radius(place_id: str, radius_key: str) -> None:
+    radii = _load_local_settings().get("place_radii_km", {})
+    _save_setting_changes(place_radii_km={**radii, place_id: int(st.session_state.get(radius_key) or 0)})
+
+
+def _apply_family_selection(previous_families: list[str], selected_families: list[str], old_terms: set[str]) -> None:
+    """Add the titles of newly chosen families to the search phrases and drop those of families taken away.
+
+    Saves on top of the latest settings file, and only when the user acted (on_change or a button), so an old
+    tab reconnecting with old values can't undo choices made elsewhere.
+    """
+    settings = _load_local_settings()
     new_terms = set(family_terms(selected_families))
     saved_terms = settings.get("selected_search_phrases")
     if not isinstance(saved_terms, list):
@@ -4578,11 +4614,20 @@ def _apply_family_selection(settings: dict, previous_families: list[str], select
         if removed.casefold() not in base_terms and removed.casefold() not in retained_family_terms:
             selected_terms_casefold.discard(removed.casefold())
     settings["selected_role_families"] = list(selected_families)
-    settings["selected_search_phrases"] = [
+    _save_local_settings(settings)  # _search_keywords() reads the families from the file
+    phrases = [
         item for item in dict.fromkeys([*_search_keywords(), *family_terms(selected_families)])
         if item.casefold() in selected_terms_casefold
     ]
-    _save_local_settings(settings)
+    _save_setting_changes(selected_search_phrases=phrases)
+    for term in new_terms - old_terms:  # phrases a family just added show as ticked
+        st.session_state[_stable_widget_key("scan_term", term.casefold())] = True
+
+
+def _on_role_families_change() -> None:
+    previous_families = list(_load_local_settings().get("selected_role_families", []))
+    selected_families = list(st.session_state.get("discovery_role_families") or [])
+    _apply_family_selection(previous_families, selected_families, set(family_terms(previous_families)))
 
 
 def _role_families_editor(settings: dict) -> None:
@@ -4597,12 +4642,13 @@ def _role_families_editor(settings: dict) -> None:
         st.caption("A **job family** is a group of job titles that describe the same kind of work, in several languages. "
                    "Pick one and all its titles are added to your search, so you don't have to type every variant yourself. "
                    "For example *Data Analytics* covers Data Analyst, Reporting Analyst, Datenanalyst and Analyste de données.")
-        selected_families = st.multiselect(
+        st.multiselect(  # saved by _on_role_families_change
             "Job families in my search",
             options=list(family_by_id),
             default=previous_families,
             format_func=lambda family_id: str(family_by_id[family_id].get("name") or family_id),
             key="discovery_role_families",
+            on_change=_on_role_families_change,
             placeholder="Choose one or more job families",
         )
         st.markdown("**Your job families** · press ✕ to remove one")
@@ -4620,7 +4666,7 @@ def _role_families_editor(settings: dict) -> None:
                 old_terms = set(family_terms(previous_families))
                 remove_family(family_id)
                 st.session_state.pop("discovery_role_families", None)
-                _apply_family_selection(settings, previous_families, [item for item in previous_families if item != family_id], old_terms)
+                _apply_family_selection(previous_families, [item for item in previous_families if item != family_id], old_terms)
                 st.rerun()
         hidden = hidden_builtin_families()
         if hidden and st.button(f"↩️ Bring back {len(hidden)} removed built-in famil{'y' if len(hidden) == 1 else 'ies'}", key="family_restore"):
@@ -4640,11 +4686,8 @@ def _role_families_editor(settings: dict) -> None:
             else:
                 old_terms = set(family_terms(previous_families))
                 st.session_state.pop("discovery_role_families", None)
-                _apply_family_selection(settings, previous_families, [*previous_families, family_id], old_terms)
+                _apply_family_selection(previous_families, [*previous_families, family_id], old_terms)
                 st.rerun()
-    if selected_families != previous_families:
-        _apply_family_selection(settings, previous_families, selected_families, set(family_terms(previous_families)))
-        st.rerun()
 
 
 def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict], later_entries: dict[str, dict] | None = None) -> None:
@@ -4663,6 +4706,7 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict], later_en
         _saved_for_later_tab(local_jobs, later_entries)
     settings = _load_local_settings()
     _role_families_editor(settings)
+    settings = _load_local_settings()  # the job family callback may have just saved new families and phrases
     terms = _search_keywords()
     evidence = load_candidate_evidence(PROJECT_ROOT)
     skill_learning = _load_skill_learning()
@@ -4698,7 +4742,9 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict], later_en
         default=[code for code in saved_countries if code in country_by_code],
         format_func=lambda code: place_label(country_by_code[code]),
         key="discovery_search_countries",
+        on_change=lambda: _save_setting_changes(search_countries=list(st.session_state.get("discovery_search_countries") or [])),
         filter_mode="contains",
+        select_all=False,  # Streamlit's "Select all / Select X matches" row: pressing Enter added every country
         placeholder="Choose one or more countries, e.g. Germany, Austria, France",
         help="Limits the place suggestions below to these countries. To search a whole country, also add it as a place.",
     )
@@ -4725,6 +4771,7 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict], later_en
         if new_place:
             st.session_state["discovery_place_values"] = place_values + [str(new_place)]
             st.session_state["discovery_add_place_round"] = add_round + 1
+            _save_places(st.session_state["discovery_place_values"])
             st.rerun()
     else:
         st.info("Choose at least one country to add places.")
@@ -4747,6 +4794,7 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict], later_en
                 if place.get("kind") == "city":
                     st.number_input(
                         "Radius (km)", 0, 200, current_radius_by_id[place_id], step=5, key=radius_key,
+                        on_change=_save_place_radius, args=(place_id, radius_key),
                         help="0 km matches the city name. A larger radius also matches recognised nearby towns.",
                     )
                 if st.button("Remove", key=_stable_widget_key("discovery_remove_place", place_id)):
@@ -4754,6 +4802,7 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict], later_en
                         value for value in place_values
                         if str(get_place(value).get("id") or "") != place_id
                     ]
+                    _save_places(st.session_state["discovery_place_values"])
                     st.rerun()
 
     # 3. Work mode (replaces "Location scope": the place itself says whether it is a city, region or country).
@@ -4771,29 +4820,16 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict], later_en
         format_func=work_modes.get,
         horizontal=True,
         key="discovery_work_mode",
+        on_change=lambda: _save_setting_changes(
+            work_mode=st.session_state["discovery_work_mode"],
+            preferred_scope="worldwide_remote" if st.session_state["discovery_work_mode"] == "remote_anywhere" else "local",
+        ),
     )
     region = "worldwide_remote" if work_mode == "remote_anywhere" else "local"
     if work_mode == "remote_anywhere":
         selected_places = []  # "from anywhere" is not limited to the chosen places
     remote_places = [country_by_code[code] for code in search_countries if code in country_by_code] if work_mode == "onsite_remote" else []
     location_filter = "; ".join(display_place(place) for place in selected_places)
-
-    place_values_to_save = [
-        str(place.get("id")) if str(place.get("kind")) != "custom" else str(place.get("name"))
-        for place in resolve_selected_places(st.session_state["discovery_place_values"])
-    ]
-    wanted_settings = {
-        "selected_search_places": place_values_to_save,
-        "search_countries": list(search_countries),
-        "work_mode": work_mode,
-        "preferred_scope": region,
-        "place_radii_km": {**radius_by_id, **current_radius_by_id},
-    }
-    if any(settings.get(key) != value for key, value in wanted_settings.items()):
-        settings.update(wanted_settings)
-        first_place = resolve_selected_places(place_values_to_save[:1])
-        settings["preferred_location"] = str(first_place[0].get("name") or "") if first_place else ""
-        _save_local_settings(settings)
 
     needs_location = region == "local"
     if needs_location and not selected_places:
@@ -4824,21 +4860,22 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict], later_en
     saved_phrase_set = {str(item).casefold() for item in saved_search_phrases} if isinstance(saved_search_phrases, list) else None
     for key, term in zip(term_keys, terms):
         st.session_state.setdefault(key, saved_phrase_set is None or term.casefold() in saved_phrase_set)
+    def save_phrases() -> None:
+        _save_setting_changes(selected_search_phrases=[term for key, term in zip(term_keys, terms) if st.session_state.get(key, True)])
+
+    def set_all_phrases(value: bool) -> None:
+        for key in term_keys:
+            st.session_state[key] = value
+        save_phrases()
+
     with st.expander(f"Choose search phrases · {len(terms)} configured", expanded=False):
         select_all_col, clear_all_col = st.columns(2)
-        if select_all_col.button("Select all phrases", key="scan_select_all_terms"):
-            for key in term_keys:
-                st.session_state[key] = True
-        if clear_all_col.button("Clear phrases", key="scan_clear_terms"):
-            for key in term_keys:
-                st.session_state[key] = False
+        select_all_col.button("Select all phrases", key="scan_select_all_terms", on_click=set_all_phrases, args=(True,))
+        clear_all_col.button("Clear phrases", key="scan_clear_terms", on_click=set_all_phrases, args=(False,))
         term_columns = st.columns(3)
         for index, term in enumerate(terms):
-            term_columns[index % 3].checkbox(term, key=term_keys[index])
+            term_columns[index % 3].checkbox(term, key=term_keys[index], on_change=save_phrases)
     selected_terms = [term for index, term in enumerate(terms) if st.session_state.get(term_keys[index], True)]
-    if settings.get("selected_search_phrases") != selected_terms:
-        settings["selected_search_phrases"] = selected_terms
-        _save_local_settings(settings)
 
     if candidate_skill_terms:
         with st.expander(f"Search by skills and software from your CV · {len(candidate_skill_terms)} available", expanded=False):
@@ -4848,21 +4885,24 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict], later_en
             saved_skill_set = {str(item).casefold() for item in saved_skills} if isinstance(saved_skills, list) else set()
             for key, term in zip(skill_term_keys, candidate_skill_terms):
                 st.session_state.setdefault(key, term.casefold() in saved_skill_set)
+            def save_skills() -> None:
+                _save_setting_changes(selected_search_skills=[
+                    term for key, term in zip(skill_term_keys, candidate_skill_terms) if st.session_state.get(key, False)
+                ])
+
+            def set_all_skills(value: bool) -> None:
+                for key in skill_term_keys:
+                    st.session_state[key] = value
+                save_skills()
+
             skill_all_col, skill_clear_col = st.columns(2)
-            if skill_all_col.button("Select all CV skills", key="scan_select_all_cv_skills"):
-                for key in skill_term_keys:
-                    st.session_state[key] = True
-            if skill_clear_col.button("Clear CV skills", key="scan_clear_cv_skills"):
-                for key in skill_term_keys:
-                    st.session_state[key] = False
+            skill_all_col.button("Select all CV skills", key="scan_select_all_cv_skills", on_click=set_all_skills, args=(True,))
+            skill_clear_col.button("Clear CV skills", key="scan_clear_cv_skills", on_click=set_all_skills, args=(False,))
             skill_columns = st.columns(3)
             for index, term in enumerate(candidate_skill_terms):
-                skill_columns[index % 3].checkbox(term, key=skill_term_keys[index])
+                skill_columns[index % 3].checkbox(term, key=skill_term_keys[index], on_change=save_skills)
             selected_skills = [term for index, term in enumerate(candidate_skill_terms) if st.session_state.get(skill_term_keys[index], False)]
             selected_terms.extend(selected_skills)
-            if settings.get("selected_search_skills") != selected_skills:
-                settings["selected_search_skills"] = selected_skills
-                _save_local_settings(settings)
     selected_terms = list(dict.fromkeys(term for term in selected_terms if term.strip()))
 
     scope_query = {
@@ -4898,20 +4938,20 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict], later_en
         source_key_defaults = {key: key in saved_sources for key in source_key_defaults}
     for key, default in source_key_defaults.items():
         st.session_state.setdefault(key, default)
-    if source_cols[0].checkbox("Arbeitnow public API", key="scan_source_arbeitnow"):
+
+    def save_sources() -> None:
+        _save_setting_changes(selected_search_sources=[key for key in source_key_defaults if bool(st.session_state.get(key))])
+
+    if source_cols[0].checkbox("Arbeitnow public API", key="scan_source_arbeitnow", on_change=save_sources):
         chosen_sources.add("Arbeitnow public API")
-    if source_cols[1].checkbox("Saved company boards", key="scan_source_boards", disabled=not boards):
+    if source_cols[1].checkbox("Saved company boards", key="scan_source_boards", disabled=not boards, on_change=save_sources):
         chosen_sources.add("Saved company boards")
-    if source_cols[2].checkbox("Configured public feeds", key="scan_source_feeds", disabled=not feeds):
+    if source_cols[2].checkbox("Configured public feeds", key="scan_source_feeds", disabled=not feeds, on_change=save_sources):
         chosen_sources.add("Configured public feeds")
-    if source_cols[3].checkbox("HiringCafe read-only search", key="scan_source_hiringcafe"):
+    if source_cols[3].checkbox("HiringCafe read-only search", key="scan_source_hiringcafe", on_change=save_sources):
         chosen_sources.add("HiringCafe read-only search")
-    if source_cols[4].checkbox("EnglishJobs.de (market-specific)", key="scan_source_englishjobs"):
+    if source_cols[4].checkbox("EnglishJobs.de (market-specific)", key="scan_source_englishjobs", on_change=save_sources):
         chosen_sources.add("EnglishJobs.de public search")
-    selected_source_keys = [key for key in source_key_defaults if bool(st.session_state.get(key))]
-    if settings.get("selected_search_sources") != selected_source_keys:
-        settings["selected_search_sources"] = selected_source_keys
-        _save_local_settings(settings)
     if chosen_sources:
         st.caption("Sources: " + " · ".join(sorted(chosen_sources)))
     if boards and "Saved company boards" in chosen_sources:
@@ -5055,7 +5095,7 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict], later_en
     with st.expander("Import web results with AI or Python", expanded=False):
         if st.session_state.pop("ai_job_scrape_consent_reset", False):
             st.session_state["ai_job_scrape_consent"] = False
-        st.caption("Paste or type several original employer posting links into the table. Python opens only those public pages, checks robots.txt, blocks private network addresses, and does not sign in or scrape Google result pages. After your consent, the selected AI provider extracts job fields from the page text; results appear as selectable discovery cards and are not saved until you choose Add to pipeline or Shortlist.")
+        st.caption("Paste or type links to public employer postings into the table. AI extraction supports HTML pages and PDFs with selectable text. Python checks robots.txt, blocks private network addresses, and does not sign in or scrape Google result pages. After your consent, the selected AI provider extracts job fields from the page text; results appear as selectable discovery cards and are not saved until you choose Add to pipeline or Shortlist.")
         st.markdown("### Add several job links")
         initial_link_rows = [{"Posting URL": ""} for _ in range(5)]
         # The table's starting data must stay the same while you edit: when it changes between reruns, Streamlit
@@ -5155,7 +5195,7 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict], later_en
                 _navigate("Connections")
                 st.rerun()
         else:
-            st.caption(f"For each link, Python fetches the allowed public page and {ai_provider_name} receives up to 32,000 characters of visible posting text. No candidate profile is included. Job details stay in this local discovery preview until you select them for the pipeline. Calls run one at a time with a short pause.")
+            st.caption(f"For each link, Python fetches the allowed public posting and {ai_provider_name} receives up to 32,000 characters of visible posting text. No candidate profile is included. Job details stay in this local discovery preview until you select them for the pipeline. Calls run one at a time with a short pause.")
 
         ai_col, python_col = st.columns([2, 1])
         if ai_col.button(
@@ -5836,10 +5876,10 @@ def _application_desk_tab(jobs: list[dict]) -> None:
     if saved_workflow.startswith("Claude Desktop"):
         saved_workflow = workflow_options[0]
     workflow_index = workflow_options.index(saved_workflow) if saved_workflow in workflow_options else 0
-    selected_workflow = st.radio("How do you want to use an AI assistant?", workflow_options, index=workflow_index, horizontal=True, key="ai_workflow_choice")
-    if local_settings.get("ai_workflow") != selected_workflow:
-        local_settings["ai_workflow"] = selected_workflow
-        _save_local_settings(local_settings)
+    selected_workflow = st.radio(
+        "How do you want to use an AI assistant?", workflow_options, index=workflow_index, horizontal=True, key="ai_workflow_choice",
+        on_change=lambda: _save_setting_changes(ai_workflow=st.session_state["ai_workflow_choice"]),
+    )
     language_detection = detect_job_language(job)
     detected_language = str(language_detection["language"])
     confidence_note = "strong wording signals" if language_detection["confidence"] == "high" else "limited wording signals"
@@ -6330,6 +6370,7 @@ def _sidebar(page: str, jobs: list[dict], hidden_duplicates: list[dict], counts:
         if hidden_duplicates:
             st.caption(f"{len(hidden_duplicates)} duplicate(s) hidden")
         st.caption("Employer websites handle applications. Only records you select are synced.")
+        _sidebar_footer()
 
 
 
@@ -6346,13 +6387,63 @@ def _update_button(tag: str, key: str) -> None:
     allowed, reason = self_update.can_update(PROJECT_ROOT)
     if st.button(f"Update to {tag}", type="primary", key=key, disabled=not allowed, help=reason or None):
         try:
-            self_update.start(PROJECT_ROOT, database_path().parent, tag)
+            self_update.start(PROJECT_ROOT, database_path().parent, tag, installed=_installed_release())
         except self_update.UpdateError as exc:
             st.error(f"{exc} You can update by hand in a terminal, in the ApplyPath folder:")
             st.code(self_update.manual_steps(tag), language=None)
         else:
             st.session_state["update_started"] = tag
             st.rerun()
+
+
+def _sidebar_footer() -> None:
+    """Bottom of the sidebar: which version runs, check for a new one, and stop ApplyPath."""
+    installed = _installed_release()
+    st.divider()
+    st.caption(f"ApplyPath {installed}" if installed else "ApplyPath · development copy")
+    actions = st.container(horizontal=True)
+    if installed and actions.button("Check for updates", key="sidebar_check_updates"):
+        state = app_update.check(database_path().parent, force=True)
+        missed = app_update.missed_releases(installed, state["releases"])
+        st.session_state["manual_update_check"] = True
+        st.session_state.pop("update_later", None)
+        if state["error"]:
+            st.session_state["sidebar_update_message"] = state["error"]
+        elif missed:
+            st.session_state["sidebar_update_message"] = f"ApplyPath {missed[0]['tag']} is out: see the banner above."
+        else:
+            st.session_state["sidebar_update_message"] = "You have the latest version."
+        st.rerun()
+    if actions.button("Quit", key="sidebar_quit"):
+        st.session_state["confirm_quit"] = True
+    message = st.session_state.get("sidebar_update_message")
+    if message:
+        st.caption(message)
+    if st.session_state.get("confirm_quit"):
+        st.caption("Stop ApplyPath? Unsaved text in open forms is lost.")
+        confirm = st.container(horizontal=True)
+        if confirm.button("Stop", type="primary", key="sidebar_quit_confirm"):
+            st.session_state["quitting"] = True
+            st.rerun()
+        if confirm.button("Cancel", key="sidebar_quit_cancel"):
+            st.session_state.pop("confirm_quit", None)
+            st.rerun()
+
+
+def _stopped_page() -> None:
+    """Shown after Stop; the dashboard process ends a moment later, so the page can still render."""
+    st.markdown("## ApplyPath is stopped")
+    st.write("You can close this tab. To start ApplyPath again, use ApplyPath.command (macOS), run.sh or run.ps1.")
+    threading.Timer(1.0, os.kill, (os.getpid(), signal.SIGTERM)).start()
+
+
+@st.cache_resource
+def _record_dashboard(data_dir: str, pid: int) -> None:
+    """Once per dashboard process: note where it runs, so a second launch reopens it instead of starting another."""
+    try:
+        launcher.record(Path(data_dir), pid, f"http://127.0.0.1:{st.get_option('server.port')}")
+    except OSError:
+        pass
 
 
 def _update_started_notice() -> bool:
@@ -6372,7 +6463,8 @@ def _update_banner() -> None:
         return  # development copy: follows main with git pull
     settings = _load_local_settings()
     choice = settings.get("update_check")
-    if choice not in {"on", "off"}:
+    manual = bool(st.session_state.get("manual_update_check"))  # "Check for updates" in the sidebar
+    if choice not in {"on", "off"} and not manual:
         with st.container(border=True):
             st.markdown("**Get new versions of ApplyPath?**")
             st.caption(
@@ -6390,9 +6482,9 @@ def _update_banner() -> None:
                 _save_local_settings(settings)
                 st.rerun()
         return
-    if _update_started_notice() or choice != "on":
+    if _update_started_notice() or (choice != "on" and not manual):
         return
-    state = app_update.check(database_path().parent)
+    state = app_update.cached(database_path().parent) if manual else app_update.check(database_path().parent)
     missed = app_update.missed_releases(installed, state["releases"])
     if not missed or st.session_state.get("update_later") == missed[0]["tag"]:
         return
@@ -6462,6 +6554,10 @@ def main() -> None:
         pass
     st.set_page_config(page_title="ApplyPath", page_icon="🧭", layout="wide", initial_sidebar_state="expanded")
     _apply_theme()
+    if st.session_state.get("quitting"):
+        _stopped_page()
+        st.stop()
+    _record_dashboard(os.environ["APPLICATION_AUTOPILOT_DATA_DIR"], os.getpid())
     all_jobs = web_pages.sort_by_score(SimpleNamespace(project_root=PROJECT_ROOT, search_keywords=_search_keywords), _load_jobs())
     hidden_duplicates = [job for job in all_jobs if job.get("duplicate_of_job_id")]
     later_entries = saved_for_later.load()

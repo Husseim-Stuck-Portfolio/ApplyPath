@@ -9,6 +9,7 @@ import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from html.parser import HTMLParser
+from subprocess import TimeoutExpired
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
@@ -232,20 +233,28 @@ def _robots_allows(url: str) -> bool:
 
 
 def _fetch_public_job_page(url: str) -> tuple[str, str]:
+    page_url, _, raw = _fetch_public_job_document(url, allow_pdf=False)
+    return page_url, raw.decode("utf-8", errors="replace")
+
+
+def _fetch_public_job_document(url: str, *, allow_pdf: bool) -> tuple[str, str, bytes]:
     """Read one user-selected public page, honoring robots.txt and refusing redirects."""
     safe_url = _public_web_url(url)
     if not _robots_allows(safe_url):
         raise SourceError("This website does not allow this page to be fetched, or its robots.txt check failed. Open it manually and paste the posting instead.")
     request = Request(safe_url, headers={
-        "Accept": "text/html,application/xhtml+xml",
+        "Accept": "text/html,application/xhtml+xml,application/pdf" if allow_pdf else "text/html,application/xhtml+xml",
         "User-Agent": USER_AGENT,
     })
     try:
         with _NO_REDIRECT_OPENER.open(request, timeout=JOB_PAGE_TIMEOUT_SECONDS) as response:
             final_url = _public_web_url(response.geturl())
             content_type = str(response.headers.get("Content-Type") or "").lower()
-            if "html" not in content_type:
-                raise SourceError("The posting URL did not return an HTML page.")
+            content_type = content_type.partition(";")[0].strip()
+            if content_type not in {"text/html", "application/xhtml+xml"}:
+                if not allow_pdf or content_type != "application/pdf":
+                    expected = "an HTML page or PDF" if allow_pdf else "an HTML page"
+                    raise SourceError(f"The posting URL did not return {expected}.")
             raw = response.read(MAX_JOB_PAGE_BYTES + 1)
     except HTTPError as exc:
         if exc.code in {301, 302, 303, 307, 308}:
@@ -260,7 +269,7 @@ def _fetch_public_job_page(url: str) -> tuple[str, str]:
         raise SourceError("Could not retrieve the public job page.") from None
     if len(raw) > MAX_JOB_PAGE_BYTES:
         raise SourceError("Job page exceeded the 8 MB safety limit.")
-    return final_url, raw.decode("utf-8", errors="replace")
+    return final_url, content_type, raw
 
 
 def _job_posting_nodes(value: object) -> list[dict]:
@@ -300,18 +309,30 @@ def _schema_address(job: dict) -> str:
 
 def read_public_job_posting_page(url: str) -> dict:
     """Fetch one user-selected public posting and return safe visible text plus structured fields."""
-    page_url, page = _fetch_public_job_page(url)
-    parser = _JsonLdParser()
-    parser.feed(page)
+    page_url, content_type, raw = _fetch_public_job_document(url, allow_pdf=True)
     postings: list[dict] = []
-    for document in parser.documents:
+    if content_type == "application/pdf":
+        from application_autopilot.ats_check import extract_pdf_text
+
         try:
-            postings.extend(_job_posting_nodes(json.loads(document)))
-        except json.JSONDecodeError:
-            continue
+            page_text, _, _ = extract_pdf_text(raw)
+        except (ValueError, OSError, TimeoutError, TimeoutExpired) as exc:
+            raise SourceError("Could not read the posting PDF. Open it manually and paste the posting instead.") from exc
+        if not page_text.strip():
+            raise SourceError("The posting PDF has no extractable text. Paste the posting manually.")
+    else:
+        page = raw.decode("utf-8", errors="replace")
+        page_text = html_to_text(page)
+        parser = _JsonLdParser()
+        parser.feed(page)
+        for document in parser.documents:
+            try:
+                postings.extend(_job_posting_nodes(json.loads(document)))
+            except json.JSONDecodeError:
+                continue
     return {
         "url": page_url,
-        "page_text": html_to_text(page)[:100_000],
+        "page_text": page_text[:100_000],
         "structured_postings": postings,
         "page_host": urlsplit(page_url).hostname or "",
         "retrieved_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
