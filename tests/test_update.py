@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -141,7 +142,7 @@ class InstalledVersionTests(unittest.TestCase):
         subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args], cwd=self.dir, check=True, capture_output=True)
 
     def test_release_tag_development_copy_and_plain_folder(self):
-        self.assertIsNone(update.installed_version(self.dir))  # not a Git folder
+        self.assertEqual(update.installed_version(self.dir), update.code_version())  # no Git: a release ZIP
         self.git("init", "-q")
         (self.dir / "file.txt").write_text("one")
         self.git("add", ".")
@@ -159,6 +160,18 @@ class InstalledVersionTests(unittest.TestCase):
             self.assertEqual(update.installed_version(self.dir), "v0.0.1")
         with mock.patch.dict(os.environ, {update.FAKE_VERSION_VARIABLE: "old"}):
             self.assertIsNone(update.installed_version(self.dir))
+
+
+class VersionConsistencyTests(unittest.TestCase):
+    """A ZIP copy knows its version only from the code, so every release must bump it."""
+
+    def test_code_pyproject_and_changelog_agree(self):
+        root = Path(__file__).resolve().parents[1]
+        code = update.code_version().lstrip("v")
+        pyproject = re.search(r'^version = "([^"]+)"', (root / "pyproject.toml").read_text(encoding="utf-8"), re.M).group(1)
+        released = re.search(r"^## (\d+\.\d+\.\d+)", (root / "CHANGELOG.md").read_text(encoding="utf-8"), re.M).group(1)
+        self.assertEqual(pyproject, code, "pyproject.toml and src/application_autopilot/__init__.py must have the same version")
+        self.assertEqual(released, code, "the newest version in CHANGELOG.md must be the version in the code")
 
 
 if __name__ == "__main__":

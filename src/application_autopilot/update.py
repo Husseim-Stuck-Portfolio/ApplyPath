@@ -1,7 +1,8 @@
 """Tell users of an installed release when a newer ApplyPath release is out.
 
-ApplyPath is installed with `git clone`. A copy sitting exactly on a release tag (`v0.2.0`) is an
-installed release; any other copy (on `main` or a branch) is a development copy and never checks.
+A Git clone sitting exactly on a release tag (`v0.2.0`) is an installed release; any other clone (on
+`main` or a branch) is a development copy and never checks. A copy downloaded as a release ZIP has no
+Git folder: its version is the one written in the code.
 
 The check asks the GitHub API for the latest releases at most once a day, and only when the user
 turned it on. The request carries nothing about the user (GitHub sees the IP address, like any
@@ -37,11 +38,30 @@ def parse_version(tag: str) -> tuple[int, int, int] | None:
     return tuple(int(part) for part in match.groups()) if match else None
 
 
+def install_kind(project_root: Path) -> str:
+    """"git" for a Git clone, "zip" for a copy downloaded as a release ZIP (no .git folder)."""
+    return "git" if (Path(project_root) / ".git").exists() else "zip"
+
+
+def code_version() -> str:
+    """The version written in the code; bumped with every release (a test keeps it equal to CHANGELOG)."""
+    from application_autopilot import __version__
+
+    return f"v{__version__}"
+
+
 def installed_version(project_root: Path) -> str | None:
-    """The release tag this copy is on, or None for a development copy."""
+    """The release this copy runs, or None for a development copy.
+
+    A Git clone is a release when it sits exactly on a release tag; any other clone is a development copy.
+    A copy without Git was downloaded as a release ZIP, so its version is the one written in the code.
+    """
     fake = os.environ.get(FAKE_VERSION_VARIABLE, "").strip()
     if fake:
         return fake if parse_version(fake) else None
+    if install_kind(project_root) == "zip":
+        version = code_version()
+        return version if parse_version(version) else None
     try:
         finished = subprocess.run(["git", "describe", "--tags", "--exact-match", "HEAD"], cwd=str(project_root),
                                   capture_output=True, text=True, timeout=5)

@@ -20,6 +20,14 @@ Before publishing ApplyPath code to a public GitHub repository:
 6. Enable private vulnerability reporting in the new repository.
 7. Confirm the README and issue templates render correctly and CI passes before inviting contributors.
 
+## Publishing a release
+
+Installed copies update from releases, and a copy installed from a ZIP knows its version only from the code. For every release:
+
+1. In a pull request, set the new version in `pyproject.toml`, `src/application_autopilot/__init__.py` and a new `## X.Y.Z — date` section of `CHANGELOG.md` (move the "Unreleased" entries there). A test fails if these three disagree.
+2. Merge it, wait for CI, then publish a GitHub release with the tag `vX.Y.Z` on that merge commit. Not a draft, not a pre-release. The release text is what users see under "What's new".
+3. If a release goes out on the wrong commit, delete both the release and its tag, then publish again.
+
 Never upload local runtime data, candidate answers, résumés, browser profiles, credentials, logs, or private integration endpoints.
 
 ## Local verification record — 2026-12-02

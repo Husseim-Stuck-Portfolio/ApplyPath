@@ -8,6 +8,7 @@ Notable project changes are recorded here. Each version is published as a GitHub
 - Removed the "Select all" row from the country list; pressing Enter could add every country.
 - Added the version, **Check for updates** and **Quit** at the bottom of the sidebar.
 - Launching ApplyPath while it already runs now reopens the page instead of starting a second copy.
+- Copies installed from a release ZIP (without Git) now know their version and update with the **Update** button too: it downloads the release ZIPs from GitHub, stops if code files were changed by hand, and restores the previous version if anything fails.
 
 ## 0.1.0 — 2026-12-04
 

@@ -22,7 +22,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from application_autopilot.update import FAKE_VERSION_VARIABLE, parse_version
+from application_autopilot.update import FAKE_VERSION_VARIABLE, REPOSITORY, install_kind, parse_version
+
+ZIP_UPDATER = Path(__file__).with_name("zip_update.py")
 
 
 class UpdateError(RuntimeError):
@@ -33,11 +35,111 @@ def can_update(project_root: Path) -> tuple[bool, str]:
     """Whether the Update button may run here, and why not."""
     if os.environ.get(FAKE_VERSION_VARIABLE, "").strip():
         return False, f"{FAKE_VERSION_VARIABLE} is set: this is a development copy pretending to be a release, so Update is off."
-    if not (Path(project_root) / ".git").exists():
-        return False, "This folder was not installed with Git, so it can't update itself. Download the new release and install it again."
+    if install_kind(project_root) == "zip":
+        if not _venv_python(Path(project_root), sys.platform).exists():
+            return False, "ApplyPath's Python environment was not found. Run the installer again, then update."
+        return True, ""
     if not shutil.which("git"):
         return False, "Git is not available on this computer, so ApplyPath can't update itself."
     return True, ""
+
+
+def _venv_python(project_root: Path, platform: str) -> Path:
+    return Path(project_root) / (".venv/Scripts/python.exe" if platform == "win32" else ".venv/bin/python")
+
+
+def bash_zip_script(project_root: Path, tag: str, installed: str, dashboard_pid: int, data_dir: Path,
+                    launcher: str = "./run.sh") -> str:
+    """Update script for macOS and Linux copies installed from a release ZIP (no Git)."""
+    if not parse_version(tag) or not parse_version(installed):
+        raise UpdateError(f"Not a release tag: {tag!r} / {installed!r}")
+    q = shlex.quote
+    return f"""#!/bin/bash
+# Written by ApplyPath's Update button. Safe to delete.
+ROOT={q(str(project_root))}
+TAG={q(tag)}
+INSTALLED={q(installed)}
+DASHBOARD_PID={int(dashboard_pid)}
+PYTHON="$ROOT/.venv/bin/python"
+UPDATER={q(str(Path(data_dir) / ZIP_UPDATER.name))}
+BACKUP={q(str(Path(data_dir) / "update-backup"))}
+fail() {{
+  echo
+  echo "The update did not complete: $1"
+  if [[ -f "$BACKUP/changes.json" ]]; then
+    echo "Going back to the version you had..."
+    "$PYTHON" "$UPDATER" restore --root "$ROOT" --backup "$BACKUP" && rm -rf "$BACKUP" && (cd "$ROOT" && ./install.sh --update)
+  fi
+  echo "Your data was not touched. Start ApplyPath as usual to keep using the version you had."
+  [[ -n "${{APPLYPATH_UPDATE_NO_PAUSE:-}}" ]] || read -r -p "Press Enter to close this window. " _
+  exit 1
+}}
+echo "Updating ApplyPath from $INSTALLED to $TAG"
+echo
+sleep "${{APPLYPATH_UPDATE_DELAY:-2}}"  # let the page show its message first
+echo "Stopping the dashboard..."
+kill "$DASHBOARD_PID" 2>/dev/null
+for _ in $(seq 1 60); do kill -0 "$DASHBOARD_PID" 2>/dev/null || break; sleep 0.5; done
+kill -0 "$DASHBOARD_PID" 2>/dev/null && fail "the dashboard is still running. Close it and try again."
+cd "$ROOT" || fail "the ApplyPath folder was not found."
+"$PYTHON" "$UPDATER" apply --root "$ROOT" --repository {q(REPOSITORY)} --installed "$INSTALLED" --target "$TAG" --backup "$BACKUP" \
+  || fail "see the message above."
+echo "Installing..."
+./install.sh --update || fail "the installer stopped with an error (see above)."
+rm -rf "$BACKUP"
+echo
+echo "ApplyPath is now $TAG. Starting it..."
+exec {launcher}
+"""
+
+
+def powershell_zip_script(project_root: Path, tag: str, installed: str, dashboard_pid: int, data_dir: Path,
+                          launcher: str = ".\\run.ps1") -> str:
+    """Update script for Windows copies installed from a release ZIP (no Git)."""
+    if not parse_version(tag) or not parse_version(installed):
+        raise UpdateError(f"Not a release tag: {tag!r} / {installed!r}")
+    q = _powershell_quote
+    return f"""# Written by ApplyPath's Update button. Safe to delete.
+$Root = {q(str(project_root))}
+$Tag = {q(tag)}
+$Installed = {q(installed)}
+$DashboardPid = {int(dashboard_pid)}
+$Python = Join-Path $Root ".venv\\Scripts\\python.exe"
+$Updater = {q(str(Path(data_dir) / ZIP_UPDATER.name))}
+$Backup = {q(str(Path(data_dir) / "update-backup"))}
+function Fail([string]$Reason) {{
+    Write-Output ""
+    Write-Output "The update did not complete: $Reason"
+    if (Test-Path (Join-Path $Backup "changes.json")) {{
+        Write-Output "Going back to the version you had..."
+        & $Python $Updater restore --root $Root --backup $Backup
+        if ($LASTEXITCODE -eq 0) {{
+            Remove-Item -Recurse -Force $Backup
+            & (Join-Path $Root "install.ps1") -Update
+        }}
+    }}
+    Write-Output "Your data was not touched. Start ApplyPath as usual to keep using the version you had."
+    if (-not $env:APPLYPATH_UPDATE_NO_PAUSE) {{ Read-Host "Press Enter to close this window" | Out-Null }}
+    exit 1
+}}
+Write-Output "Updating ApplyPath from $Installed to $Tag"
+Write-Output ""
+Start-Sleep -Seconds $(if ($env:APPLYPATH_UPDATE_DELAY) {{ [int]$env:APPLYPATH_UPDATE_DELAY }} else {{ 2 }})
+Write-Output "Stopping the dashboard..."
+Stop-Process -Id $DashboardPid -Force -ErrorAction SilentlyContinue
+Wait-Process -Id $DashboardPid -Timeout 30 -ErrorAction SilentlyContinue
+if (Get-Process -Id $DashboardPid -ErrorAction SilentlyContinue) {{ Fail "the dashboard is still running. Close it and try again." }}
+if (-not (Test-Path $Root)) {{ Fail "the ApplyPath folder was not found." }}
+Set-Location $Root
+& $Python $Updater apply --root $Root --repository {q(REPOSITORY)} --installed $Installed --target $Tag --backup $Backup
+if ($LASTEXITCODE -ne 0) {{ Fail "see the message above." }}
+Write-Output "Installing..."
+try {{ & (Join-Path $Root "install.ps1") -Update }} catch {{ Fail "the installer stopped with an error: $_" }}
+Remove-Item -Recurse -Force $Backup -ErrorAction SilentlyContinue
+Write-Output ""
+Write-Output "ApplyPath is now $Tag. Starting it..."
+& {launcher}
+"""
 
 
 def _powershell_quote(value: str) -> str:
@@ -144,15 +246,23 @@ LINUX_TERMINALS = (
 )
 
 
-def write_script(data_dir: Path, project_root: Path, tag: str, dashboard_pid: int, platform: str = sys.platform) -> Path:
+def write_script(data_dir: Path, project_root: Path, tag: str, dashboard_pid: int, platform: str = sys.platform,
+                 installed: str | None = None) -> Path:
+    """Write the update script. With `installed` (a copy without Git), it updates from release ZIPs."""
     folder = Path(data_dir)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if installed:
+        shutil.copyfile(ZIP_UPDATER, folder / ZIP_UPDATER.name)  # runs from here while the code is replaced
     if platform == "win32":
         path = folder / "update.ps1"
-        path.write_text(powershell_script(project_root, tag, dashboard_pid), encoding="utf-8-sig")  # BOM: Windows PowerShell reads it as UTF-8
+        text = (powershell_zip_script(project_root, tag, installed, dashboard_pid, folder) if installed
+                else powershell_script(project_root, tag, dashboard_pid))
+        path.write_text(text, encoding="utf-8-sig")  # BOM: Windows PowerShell reads it as UTF-8
     else:
         path = folder / ("update.command" if platform == "darwin" else "update.sh")
-        path.write_text(bash_script(project_root, tag, dashboard_pid), encoding="utf-8")
+        text = (bash_zip_script(project_root, tag, installed, dashboard_pid, folder) if installed
+                else bash_script(project_root, tag, dashboard_pid))
+        path.write_text(text, encoding="utf-8")
         path.chmod(0o700)
     return path
 
@@ -178,12 +288,19 @@ def open_in_terminal(script: Path, platform: str = sys.platform) -> None:
     raise UpdateError("No terminal window could be opened.")
 
 
-def start(project_root: Path, data_dir: Path, tag: str, dashboard_pid: int | None = None) -> Path:
-    """Write the update script and open it; the script then stops this dashboard."""
+def start(project_root: Path, data_dir: Path, tag: str, installed: str | None = None, dashboard_pid: int | None = None) -> Path:
+    """Write the update script and open it; the script then stops this dashboard.
+
+    `installed` is the running release; a copy without Git needs it to know which files are code.
+    """
     allowed, reason = can_update(project_root)
     if not allowed:
         raise UpdateError(reason)
-    script = write_script(data_dir, project_root, tag, os.getpid() if dashboard_pid is None else dashboard_pid)
+    zip_from = installed if install_kind(project_root) == "zip" else None
+    if install_kind(project_root) == "zip" and not parse_version(installed or ""):
+        raise UpdateError("The installed version is unknown, so ApplyPath can't update itself.")
+    script = write_script(data_dir, project_root, tag, os.getpid() if dashboard_pid is None else dashboard_pid,
+                          installed=zip_from)
     open_in_terminal(script)
     return script
 
