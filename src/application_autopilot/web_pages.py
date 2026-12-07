@@ -3668,15 +3668,45 @@ def _website_handling_settings() -> None:
 
 
 # ================================================================ Answer library: Claude-drafted answers
+@st.fragment(run_every=4)
+def ai_queue_panel(kind: str, project_root: str) -> None:
+    """Live status of the background AI queue for one task; refreshes itself and reloads the page when a batch is saved."""
+    from application_autopilot import ai_task_queue as _queue
+
+    _queue.ensure_worker(project_root)
+    summary = _queue.status()[kind]
+    waiting, running, done, failed = summary["pending"], summary["running"], summary["done"], summary["failed"]
+    seen_key = f"ai_queue_seen_{kind}"
+    if done + failed != st.session_state.get(seen_key, done + failed):
+        st.session_state[seen_key] = done + failed
+        st.rerun(scope="app")  # new drafts were saved: show them in the tables
+    st.session_state[seen_key] = done + failed
+    if not (waiting or running or done or failed):
+        return
+    total = waiting + running + done + failed
+    label = (f"Queue: {running} being written now, {waiting} waiting, {done} done" + (f", {failed} failed" if failed else "")
+             if waiting or running else f"Queue finished: {done} done" + (f", {failed} failed" if failed else ""))
+    st.progress((done + failed) / total if total else 0.0, text=label)
+    for error in summary["errors"][:3]:
+        st.caption(f"⚠️ {error}")
+    left, right = st.columns(2)
+    if not (waiting or running) and left.button("Clear the finished queue", key=f"ai_queue_clear_{kind}"):
+        _queue.clear(kind)
+        st.rerun(scope="app")
+    if waiting and right.button(f"Cancel the {waiting} waiting", key=f"ai_queue_cancel_{kind}"):
+        _queue.clear(kind, finished_only=False)
+        st.rerun(scope="app")
+
+
 def answer_drafting_section(ctx, entries: list[dict], jobs: list[dict]) -> None:
     from application_autopilot.ai_provider import provider_label, provider_status
-    from application_autopilot.answer_drafting import MAX_BATCH, AnswerDraftError, candidate_facts, draft_answers_batch, needs_personal_input
-    from application_autopilot.application_answers import save_answer_drafts
+    from application_autopilot import ai_task_queue as _queue
+    from application_autopilot.answer_drafting import needs_personal_input
 
     with st.container(border=True):
         ai_name = provider_label()
         st.markdown(f"### ✍️ Draft answers with {ai_name}")
-        st.caption(f"Pick up to ten open questions. {ai_name} drafts first-person answers from your master CV and, if you choose a job, connects your experience to that company's mission. Every draft lands in the Review queue below unapproved: edit it until every sentence is true for you, then tick approval.")
+        st.caption(f"Pick as many open questions as you like; they wait in a queue and {ai_name} drafts them ten at a time in the background while you keep working. {ai_name} drafts first-person answers from your master CV and, if you choose a job, connects your experience to that company's mission. Every draft lands in the Review queue below unapproved: edit it until every sentence is true for you, then tick approval.")
         open_entries = [item for item in entries if not item.get("approved_for_reuse")]
         personal = [item for item in open_entries if needs_personal_input(item.get("question", ""), item.get("category", ""))]
         draftable = [item for item in open_entries if item not in personal]
@@ -3685,12 +3715,13 @@ def answer_drafting_section(ctx, entries: list[dict], jobs: list[dict]) -> None:
         if not draftable:
             st.success(f"No open questions that {ai_name} could draft from your CV.")
             return
+        queued = _queue.queued_ids("answer_draft")
         rows = [{
             "Draft": False,
             "Question": item["question"],
             "Category": item.get("category", ""),
             "Language": item.get("language", ""),
-            "Status": "Draft to review" if item.get("answer") else "Unanswered",
+            "Status": "In the queue" if item["id"] in queued else ("Draft to review" if item.get("answer") else "Unanswered"),
             "id": item["id"],
         } for item in draftable]
         draft_key = table_select_all("answer_draft_editor", rows, [("Draft", "Select all")])
@@ -3715,39 +3746,20 @@ def answer_drafting_section(ctx, entries: list[dict], jobs: list[dict]) -> None:
             + (" and this job posting" if job else "") + f" to {ai_name}. The answers stay unapproved drafts until I verify them.",
             key="answer_draft_consent",
         )
-        too_many = len(chosen_ids) > MAX_BATCH
-        if too_many:
-            st.warning(f"Select at most {MAX_BATCH} questions per batch.")
         ready, reason = provider_status()
         if not ready:
             ai_unavailable(ctx, reason, "answer_draft")
         elif not chosen_ids or not consent:
-            st.caption("Tick at least one question in the Draft column and the consent box above; the button then switches on.")
-        if st.button(f"Draft {len(chosen_ids)} answer(s) with {ai_name}", type="primary", key="answer_draft_run",
-                     disabled=not (chosen_ids and consent and ready) or too_many):
-            inputs = _brief_inputs(ctx)
-            facts = candidate_facts(inputs["evidence"], inputs["master"])
-            chosen = [item for item in draftable if item["id"] in chosen_ids]
-            with st.spinner(f"{ai_name} is drafting your answers…"):
-                try:
-                    drafts = draft_answers_batch(chosen, facts, job)
-                except AnswerDraftError as exc:
-                    st.error(str(exc))
-                    return
-            from application_autopilot.answer_drafting import polish_answers
-            from application_autopilot.application_review import load_settings
-
-            with st.spinner("Checking that the answers read like you wrote them…"):
-                drafts = polish_answers(drafts, {item["id"]: item.get("language", "") for item in chosen},
-                                        auto_humanize=load_settings(_data())["humanize"])
-            humanized = sum(1 for value in drafts.values() if (value.get("writing") or {}).get("humanized"))
-            if humanized:
-                st.session_state["answers_humanized_note"] = f"{humanized} answer(s) were rewritten by the Humanizer so they read like you."
-            saved = save_answer_drafts({key: {k: v for k, v in value.items() if k != "writing"} for key, value in drafts.items()})
-            needs_you = sum(1 for value in drafts.values() if value["needs_user_input"] or not value["answer"])
-            st.success(f"Saved {len(saved) - needs_you} draft answer(s) for your review" + (f"; {needs_you} need your own facts" if needs_you else "") + ". Open the Review queue below to edit and approve them.")
+            st.caption("Tick questions in the Draft column (or Select all) and the consent box above; the button then switches on.")
+        if st.button(f"Queue {len(chosen_ids)} question(s) for {ai_name}", type="primary", key="answer_draft_run",
+                     disabled=not (chosen_ids and consent and ready),
+                     help=f"Add as many as you like, also while a batch is running. {ai_name} drafts them {_queue.BATCH} at a time in the background."):
+            added = _queue.enqueue("answer_draft", chosen_ids, job_id=int(job["id"]) if job else 0)
+            _queue.ensure_worker(ctx.project_root)
             table_select_all_reset("answer_draft_editor", ["Draft"])
+            st.toast(f"{added} question(s) queued" + (f"; {len(chosen_ids) - added} were already in the queue" if added < len(chosen_ids) else "") + ".")
             st.rerun()
+        ai_queue_panel("answer_draft", str(ctx.project_root))
 
 
 # ================================================================ contact details editor

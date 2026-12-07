@@ -1167,7 +1167,7 @@ def _answer_translation_queue(entries: list[dict], catalog: dict, data_dir: Path
                 import pandas as pd
 
                 st.markdown("### Translate several English answers into German")
-                st.caption(f"Select up to 10 groups. {ai_provider_name} receives only the selected English questions, phrasings, and answers. Each returned German row remains an unapproved draft.")
+                st.caption(f"Select as many groups as you like; they wait in a queue and {ai_provider_name} translates them ten at a time in the background. {ai_provider_name} receives only the selected English questions, phrasings, and answers. Each returned German row remains an unapproved draft.")
                 selection_rows = [{
                     "id": pair["target"]["id"],
                     "Translate": False,
@@ -1204,30 +1204,21 @@ def _answer_translation_queue(entries: list[dict], catalog: dict, data_dir: Path
                     key=f"answer_translation_batch_consent_{generation}",
                     help=f"The candidate profile, CV, job description, and other answer groups are not included. {ai_provider_name} processes this content under its own privacy and billing terms.",
                 )
-                if len(selected_pairs) > 10:
-                    st.warning("Select no more than 10 groups in one batch.")
                 st.caption("Only the selected text is sent. Review every draft before approving exact-match reuse.")
                 if st.button(
-                    f"Draft {len(selected_pairs)} German translation(s) with {ai_provider_name}",
+                    f"Queue {len(selected_pairs)} German translation(s) for {ai_provider_name}",
                     type="primary",
-                    disabled=not selected_pairs or len(selected_pairs) > 10 or not consent,
+                    disabled=not selected_pairs or not consent,
                     key=f"answer_translation_batch_button_{generation}",
                 ):
-                    request_groups = [{
-                        "id": pair["target"]["id"],
-                        "question": str(pair["source"].get("question") or ""),
-                        "aliases": list(pair["source"].get("aliases") or []),
-                        "answer": str(pair["source"].get("answer") or ""),
-                    } for pair in selected_pairs]
-                    try:
-                        with st.spinner(f"{ai_provider_name} is translating {len(request_groups)} selected group(s)…"):
-                            translations = translate_application_answers_batch(request_groups, target_language="German", provider_key=ai_provider)
-                            save_translation_drafts(translations, data_dir=data_dir)
-                        st.session_state["answer_translation_batch_generation"] = generation + 1
-                        st.success(f"Saved {len(translations)} German translations as unapproved drafts. Review them in the Answer library table.")
-                        st.rerun()
-                    except (OSError, ValueError, TranslationError) as exc:
-                        st.error(str(exc))
+                    from application_autopilot import ai_task_queue
+
+                    added = ai_task_queue.enqueue("translate_german", [pair["target"]["id"] for pair in selected_pairs], provider=ai_provider)
+                    ai_task_queue.ensure_worker(PROJECT_ROOT)
+                    st.session_state["answer_translation_batch_generation"] = generation + 1
+                    st.toast(f"{added} translation(s) queued.")
+                    st.rerun()
+                web_pages.ai_queue_panel("translate_german", str(PROJECT_ROOT))
                 st.divider()
         for entry in pending:
             source_question, source_aliases, source_answer, translate_question = _translation_source(entry, entries)
@@ -1724,49 +1715,52 @@ def _answer_library_tab(jobs: list[dict] | None = None) -> None:
     web_pages.answer_ai_review_section(SimpleNamespace(project_root=PROJECT_ROOT, navigate=_navigate), entries, jobs or [])
     web_pages.answer_writing_check(entries)
 
-    st.markdown("### Review and answer questions")
     _answer_translation_queue(entries, catalog, data_dir)
-    custom_categories = sorted({str(item.get("category") or "Other") for item in entries if item.get("category") and item.get("category") not in APPLICATION_ANSWER_CATEGORIES}, key=str.casefold)
-    category_names = list(APPLICATION_ANSWER_CATEGORIES) + custom_categories
-    review_entries = [item for item in visible_entries if not item.get("approved_for_reuse")]
-    tabs = st.tabs([f"Review queue · {len(review_entries)}", *category_names])
-    with tabs[0]:
-        st.caption("The last checkbox is the final approval. Leave it unticked while an answer or its evidence still needs review. Category and language are editable text fields.")
-        _answer_review_table(review_entries, catalog, data_dir, "answer_review_queue_editor")
-    for index, category in enumerate(category_names, start=1):
-        with tabs[index]:
-            st.caption("Add multiple answer groups in this category. Phrasings in the same row share an answer; separate rows keep their own answers.")
-            category_entries = [item for item in visible_entries if str(item.get("category") or "Other") == category]
-            _answer_review_table(category_entries, catalog, data_dir, f"answer_category_{index}_editor")
-            with st.form(f"answer_library_add_{index}"):
-                phrasings = st.text_area(
-                    "Question phrasings",
-                    height=80,
-                    placeholder='What is your notice period?, When could you start?\n"Could you tell us your salary expectations?"',
-                )
-                answer = st.text_area("Your definite answer", height=100, placeholder="Enter only an answer that is true for you.")
-                leave_blank = st.checkbox("Leave this field blank (e.g. no middle name)", key=f"answer_library_blank_{index}")
-                language = st.radio("Answer language", ["English", "German"], horizontal=True, key=f"answer_library_language_{index}")
-                add_answer = st.form_submit_button(f"Add answer group to {category}")
-            if add_answer:
-                phrases = parse_question_phrasings(phrasings)
-                if not phrases or not (answer.strip() or leave_blank):
-                    st.error("Enter at least one question phrasing and a definite answer (or tick Leave blank).")
-                else:
-                    try:
-                        save_answer(
-                            phrases[0],
-                            LEAVE_BLANK if leave_blank else answer,
-                            category=category,
-                            language=language,
-                            aliases=phrases[1:],
-                            approved_for_reuse=False,
-                            data_dir=data_dir,
-                        )
-                        st.success("Saved as a draft. Review it in the table and tick the final approval only when accurate.")
-                        st.rerun()
-                    except ValueError as exc:
-                        st.error(str(exc))
+    need_review = sum(not item.get("approved_for_reuse") for item in entries)
+    review_open = st.expander(f"Review and answer questions · {need_review} need review", icon="📋", key="answer_review_section",
+                              on_change="rerun")
+    with review_open:
+        custom_categories = sorted({str(item.get("category") or "Other") for item in entries if item.get("category") and item.get("category") not in APPLICATION_ANSWER_CATEGORIES}, key=str.casefold)
+        category_names = list(APPLICATION_ANSWER_CATEGORIES) + custom_categories
+        review_entries = [item for item in visible_entries if not item.get("approved_for_reuse")]
+        tabs = st.tabs([f"Review queue · {len(review_entries)}", *category_names])
+        with tabs[0]:
+            st.caption("The last checkbox is the final approval. Leave it unticked while an answer or its evidence still needs review. Category and language are editable text fields.")
+            _answer_review_table(review_entries, catalog, data_dir, "answer_review_queue_editor")
+        for index, category in enumerate(category_names, start=1):
+            with tabs[index]:
+                st.caption("Add multiple answer groups in this category. Phrasings in the same row share an answer; separate rows keep their own answers.")
+                category_entries = [item for item in visible_entries if str(item.get("category") or "Other") == category]
+                _answer_review_table(category_entries, catalog, data_dir, f"answer_category_{index}_editor")
+                with st.form(f"answer_library_add_{index}"):
+                    phrasings = st.text_area(
+                        "Question phrasings",
+                        height=80,
+                        placeholder='What is your notice period?, When could you start?\n"Could you tell us your salary expectations?"',
+                    )
+                    answer = st.text_area("Your definite answer", height=100, placeholder="Enter only an answer that is true for you.")
+                    leave_blank = st.checkbox("Leave this field blank (e.g. no middle name)", key=f"answer_library_blank_{index}")
+                    language = st.radio("Answer language", ["English", "German"], horizontal=True, key=f"answer_library_language_{index}")
+                    add_answer = st.form_submit_button(f"Add answer group to {category}")
+                if add_answer:
+                    phrases = parse_question_phrasings(phrasings)
+                    if not phrases or not (answer.strip() or leave_blank):
+                        st.error("Enter at least one question phrasing and a definite answer (or tick Leave blank).")
+                    else:
+                        try:
+                            save_answer(
+                                phrases[0],
+                                LEAVE_BLANK if leave_blank else answer,
+                                category=category,
+                                language=language,
+                                aliases=phrases[1:],
+                                approved_for_reuse=False,
+                                data_dir=data_dir,
+                            )
+                            st.success("Saved as a draft. Review it in the table and tick the final approval only when accurate.")
+                            st.rerun()
+                        except ValueError as exc:
+                            st.error(str(exc))
     st.caption(f"Stored privately on this computer: {answer_catalog_path(data_dir)}. Answers never leave this computer.")
 
 
