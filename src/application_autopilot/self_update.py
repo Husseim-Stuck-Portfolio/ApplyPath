@@ -288,7 +288,7 @@ if ($LASTEXITCODE -ne 0) {{
         }} catch {{ Fail "$File could not be copied." }}
         Write-Output "  - $File"
     }}
-    & git -c user.name=Hirondesk -c user.email=hirondesk@localhost stash push --quiet -m "Hirondesk update to $Tag: changes made by hand"
+    & git -c user.name=Hirondesk -c user.email=hirondesk@localhost stash push --quiet -m "Hirondesk update to ${{Tag}}: changes made by hand"
     if ($LASTEXITCODE -ne 0) {{ Fail "your changes made by hand could not be put aside." }}
     $Stashed = $true
 }}

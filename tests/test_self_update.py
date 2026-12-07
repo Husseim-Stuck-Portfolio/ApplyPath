@@ -54,6 +54,15 @@ class ScriptTextTests(unittest.TestCase):
             with self.assertRaises(self_update.UpdateError):
                 self_update.open_in_terminal(Path("/tmp/update.sh"), platform="linux")
 
+    def test_powershell_scripts_have_no_drive_style_variables(self):
+        # "$Tag: text" makes PowerShell read a drive-qualified variable and refuse the whole script.
+        import re
+
+        scripts = [self_update.powershell_script(PureWindowsPath("C:/x"), "v0.2.0", 42),
+                   self_update.powershell_zip_script(PureWindowsPath("C:/x"), "v0.2.0", "v0.1.0", 42, PureWindowsPath("C:/x/data"))]
+        for script in scripts:
+            self.assertEqual(re.findall(r"\$(?!env:)[A-Za-z_]\w*:", script), [])
+
     def test_relaunch_reuses_the_open_page(self):
         bash = self_update.bash_script(PurePosixPath("/tmp/x"), "v0.2.0", 42, port=8502)
         self.assertIn("HIRONDESK_NO_BROWSER=1 HIRONDESK_PORT=8502 exec ./run.sh", bash)
