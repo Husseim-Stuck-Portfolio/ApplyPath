@@ -72,11 +72,16 @@ def read_archive(path: Path) -> dict[str, tuple[bytes, int]]:
     return files
 
 
+def _same_text(left: bytes, right: bytes) -> bool:
+    """Equal, ignoring Windows/Unix line endings (some unzip tools and editors convert them)."""
+    return left == right or left.replace(b"\r\n", b"\n") == right.replace(b"\r\n", b"\n")
+
+
 def changed_by_hand(root: Path, installed: dict[str, tuple[bytes, int]]) -> list[str]:
     changed = []
     for name, (content, _mode) in installed.items():
         path = root / name
-        if path.is_file() and path.read_bytes() != content:
+        if path.is_file() and not _same_text(path.read_bytes(), content):
             changed.append(name)
     return sorted(changed)
 

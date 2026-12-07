@@ -58,7 +58,7 @@ class Base(unittest.TestCase):
         for name, (text, mode) in old.items():  # what a user gets by extracting the ZIP
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text)
+            path.write_bytes(text.encode())  # exact bytes, as unzipping gives (write_text would add \r on Windows)
             path.chmod(mode)
         self.data = self.root / ".application-autopilot"
         self.data.mkdir()
@@ -112,6 +112,12 @@ class ApplyRestoreTests(Base):
         self.assertIn("src/app/core.py", str(caught.exception))
         self.assertEqual((self.root / "VERSION.txt").read_text(), "0.1.0")
         self.assertFalse((self.data / "update-backup" / "changes.json").exists())
+
+    def test_line_ending_changes_alone_do_not_count_as_edits(self):
+        path = self.root / "src/app/core.py"
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+        self.apply()
+        self.assertEqual((self.root / "VERSION.txt").read_text(), "0.2.0")
 
     def test_an_old_backup_is_never_reused(self):
         stale = self.data / "update-backup"
