@@ -53,11 +53,11 @@ Windows:
 
     .\run.ps1
 
-The dashboard opens locally. For command-line help, activate the environment and run applypath --help. The original application-autopilot command remains as a compatibility alias.
+The dashboard opens locally. Launching it again while it runs reopens the same page instead of starting a second copy. To stop it, use **Quit** at the bottom of the sidebar (or press Control+C in its terminal window); closing the browser tab alone leaves it running. For command-line help, activate the environment and run applypath --help. The original application-autopilot command remains as a compatibility alias.
 
 ### New versions
 
-A copy installed from a release (its folder is on a release tag such as `v0.2.0`) can check GitHub once a day for a newer release. The dashboard asks once before turning this on; the request contains nothing about you. When a new version is out, a banner shows it with the notes of every release you missed. **Update** opens a terminal window that stops the dashboard, switches the folder to the new release, reinstalls dependencies only if they changed, and starts ApplyPath again. Your data in `.application-autopilot` is not touched. If a step fails, the previous version is restored and the window shows why; files you changed by hand block the update instead of being overwritten. Change the setting or check now in **Sources & settings → Updates**. Development copies (on `main` or a branch) never check; update them with `git pull`.
+A copy installed from a release (its folder is on a release tag such as `v0.2.0`) can check GitHub once a day for a newer release. The dashboard asks once before turning this on; the request contains nothing about you. When a new version is out, a banner shows it with the notes of every release you missed. **Update** opens a terminal window that stops the dashboard, switches the folder to the new release, reinstalls dependencies only if they changed, and starts ApplyPath again. Your data in `.application-autopilot` is not touched. If a step fails, the previous version is restored and the window shows why; files you changed by hand block the update instead of being overwritten. Change the setting in **Sources & settings → Updates**, or press **Check for updates** at the bottom of the sidebar at any time. Development copies (on `main` or a branch) never check; update them with `git pull`.
 
 ## Accounts and what is optional
 

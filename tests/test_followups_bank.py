@@ -604,6 +604,7 @@ class ChoiceQuestionTests(TempDir):
         self.assertEqual(report["unknown"], [])
 
 
+@unittest.skipUnless(chromium_available(), "Playwright Chromium is not installed")
 class FormHelperNextSubmitTests(TempDir):
     """Form helper: ⏭ Next page presses the one Weiter button (never Submit); Submit is a separate, confirmed step."""
 
