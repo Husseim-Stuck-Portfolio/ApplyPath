@@ -4,6 +4,8 @@ Notable project changes are recorded here. Each version is published as a GitHub
 
 ## Unreleased
 
+- **Changed** the sidebar logo: larger and centred.
+
 ## 0.2.1 — 2026-12-07
 
 - **Added** the Hirondesk swallow logo: in the sidebar, as the browser tab icon and at the top of the README.
