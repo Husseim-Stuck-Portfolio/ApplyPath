@@ -60,17 +60,22 @@ class ScriptTextTests(unittest.TestCase):
 
 
 class CanUpdateTests(unittest.TestCase):
-    def test_fake_version_and_non_git_folders_cannot_update(self):
+    def test_fake_version_cannot_update(self):
         with tempfile.TemporaryDirectory() as folder:
             with mock.patch.dict(os.environ, {update.FAKE_VERSION_VARIABLE: "v0.0.1"}):
                 self.assertFalse(self_update.can_update(Path(folder))[0])
-            with mock.patch.dict(os.environ, {update.FAKE_VERSION_VARIABLE: ""}):
-                allowed, reason = self_update.can_update(Path(folder))
-                self.assertFalse(allowed)
-                self.assertIn("not installed with Git", reason)
+
+    def test_zip_copy_needs_its_python_environment_and_known_version(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {update.FAKE_VERSION_VARIABLE: ""}):
+            allowed, reason = self_update.can_update(Path(folder))
+            self.assertFalse(allowed)
+            self.assertIn("Python environment", reason)
+            python = Path(folder) / (".venv/Scripts/python.exe" if sys.platform == "win32" else ".venv/bin/python")
+            python.parent.mkdir(parents=True)
+            python.write_text("")
+            self.assertTrue(self_update.can_update(Path(folder))[0])
             with self.assertRaises(self_update.UpdateError):
-                with mock.patch.dict(os.environ, {update.FAKE_VERSION_VARIABLE: ""}):
-                    self_update.start(Path(folder), Path(folder), "v0.2.0", dashboard_pid=1)
+                self_update.start(Path(folder), Path(folder), "v0.2.0", installed=None, dashboard_pid=1)
 
 
 @unittest.skipUnless(shutil.which("git"), "git is not installed")

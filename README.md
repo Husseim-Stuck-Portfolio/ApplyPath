@@ -21,9 +21,11 @@ ApplyPath does not invent candidate facts, solve CAPTCHAs, enter passwords or on
 
 ## Install
 
-Python 3.11 or newer and Git are required.
+Python 3.11 or newer is required.
 
-Download the latest release with Git, so the **Update** button can install new versions later. macOS or Linux Terminal:
+**Simplest:** open the [latest release](https://github.com/Husseim-Stuck-Portfolio/ApplyPath/releases/latest), download **Source code (zip)**, unzip it where you want ApplyPath to live, then run the installer from that folder: `./install.sh` in the macOS or Linux Terminal, or `.\install.ps1` in Windows PowerShell. The **Update** button installs later versions in the same folder.
+
+**With Git** (for contributors, or if you prefer Git): clone the repository and move to the newest release. macOS or Linux Terminal:
 
     git clone https://github.com/Husseim-Stuck-Portfolio/ApplyPath.git
     cd ApplyPath
@@ -37,7 +39,7 @@ Windows PowerShell:
     git -c advice.detachedHead=false checkout (git tag --list 'v*' --sort=-v:refname | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } | Select-Object -First 1)
     .\install.ps1
 
-The `checkout` line moves the folder to the newest release. Without it you get the `main` branch, which is the development version: it works, but it never offers updates (update it with `git pull`). A copy downloaded as a ZIP file can't update itself either.
+The `checkout` line moves the folder to the newest release. Without it you get the `main` branch, which is the development version: it works, but it never offers updates (update it with `git pull`). Use **Source code (zip)** from a release page, not the green **Code → Download ZIP** button, which gives the development version.
 
 Both installers have a check-only mode: `./install.sh --check` or `.\install.ps1 -Check`. Setup creates a project-local virtual environment and `.playwright-browsers` folder, downloads the package dependencies and Playwright Chromium, and does not configure external accounts or request credentials. On macOS 13, Playwright may not provide a compatible Chromium build; ApplyPath can use Google Chrome if it is installed, and the dashboard reports when browser-assisted applications are unavailable. These downloads use ordinary package and browser-distribution requests; they do not include your CV or job-search profile. The environment and browser files are ignored by Git. After setup, ApplyPath has no analytics or telemetry and does not automatically upload profile data. Searches, AI requests, employer pages/submissions, and configured integrations send the information needed for those actions when you invoke them. See NETWORK_BEHAVIOR.md. Use a project-managed Python environment or an OS-managed package installer. If Python is missing, install it from python.org or your OS package manager and rerun setup.
 

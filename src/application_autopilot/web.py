@@ -6041,7 +6041,7 @@ def _update_button(tag: str, key: str) -> None:
     allowed, reason = self_update.can_update(PROJECT_ROOT)
     if st.button(f"Update to {tag}", type="primary", key=key, disabled=not allowed, help=reason or None):
         try:
-            self_update.start(PROJECT_ROOT, database_path().parent, tag)
+            self_update.start(PROJECT_ROOT, database_path().parent, tag, installed=_installed_release())
         except self_update.UpdateError as exc:
             st.error(f"{exc} You can update by hand in a terminal, in the ApplyPath folder:")
             st.code(self_update.manual_steps(tag), language=None)
