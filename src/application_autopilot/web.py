@@ -3688,7 +3688,7 @@ def _render_job_card(job: dict, evidence: dict | None = None, *, namespace: str 
                     if integrity["verdict"] in {"caution", "suspicious"}:
                         signal_chips.append(ui.pill(f"Integrity: {integrity['verdict']}", "red" if integrity["verdict"] == "suspicious" else "yellow", "🛡️"))
                     if rank["deadline_days"] is not None and rank["deadline_days"] >= 0:
-                        signal_chips.append(ui.pill(f"Deadline in {rank['deadline_days']}d", "yellow", "⏰"))
+                        signal_chips.append(ui.deadline_pill(rank["deadline_days"]))
                     signal_chips.extend(ui.pill(item, "red", "⛔") for item in rank["vetoes"][:2])
                     st.markdown("".join(signal_chips), unsafe_allow_html=True)
                 except Exception:  # signals are advisory; never block the card
