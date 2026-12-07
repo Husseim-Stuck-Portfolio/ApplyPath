@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a reproducible ApplyPath problem
+description: Report a reproducible Hirondesk problem
 body:
   - type: markdown
     attributes:
@@ -19,6 +19,6 @@ body:
   - type: input
     id: version
     attributes:
-      label: ApplyPath version and operating system
+      label: Hirondesk version and operating system
     validations:
       required: true
