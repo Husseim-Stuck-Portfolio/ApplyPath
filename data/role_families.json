@@ -2,6 +2,162 @@
   "schema_version": 1,
   "families": [
     {
+      "id": "data-analytics",
+      "name": "Data Analytics",
+      "description": "Turning data into reports, dashboards and answers for the business.",
+      "languages": {
+        "en": [
+          "Data Analyst",
+          "Junior Data Analyst",
+          "Senior Data Analyst",
+          "Reporting Analyst",
+          "Analytics Specialist",
+          "Insights Analyst",
+          "Marketing Data Analyst",
+          "Product Analyst"
+        ],
+        "de": [
+          "Datenanalyst",
+          "Analyst Datenanalyse"
+        ],
+        "fr": [
+          "Analyste de données",
+          "Data analyste",
+          "Chargé d'études statistiques"
+        ]
+      }
+    },
+    {
+      "id": "data-engineering",
+      "name": "Data Engineering",
+      "description": "Building the pipelines, warehouses and platforms that move and store data.",
+      "languages": {
+        "en": [
+          "Data Engineer",
+          "Analytics Engineer",
+          "ETL Developer",
+          "Big Data Engineer",
+          "Data Platform Engineer",
+          "Cloud Data Engineer",
+          "Data Warehouse Engineer"
+        ],
+        "de": [
+          "Dateningenieur",
+          "ETL-Entwickler",
+          "Data-Warehouse-Entwickler"
+        ],
+        "fr": [
+          "Ingénieur données",
+          "Ingénieur data",
+          "Développeur ETL"
+        ]
+      }
+    },
+    {
+      "id": "ai-engineer",
+      "name": "AI Engineer",
+      "description": "Building products and systems with machine learning and large language models.",
+      "languages": {
+        "en": [
+          "AI Engineer",
+          "Machine Learning Engineer",
+          "ML Engineer",
+          "LLM Engineer",
+          "Generative AI Engineer",
+          "Applied AI Engineer",
+          "MLOps Engineer",
+          "AI Developer"
+        ],
+        "de": [
+          "KI-Ingenieur",
+          "KI-Entwickler",
+          "Entwickler Künstliche Intelligenz"
+        ],
+        "fr": [
+          "Ingénieur IA",
+          "Ingénieur intelligence artificielle",
+          "Ingénieur machine learning",
+          "Développeur IA"
+        ]
+      }
+    },
+    {
+      "id": "data-science",
+      "name": "Data Science",
+      "description": "Statistics, experiments and predictive models to answer business questions.",
+      "languages": {
+        "en": [
+          "Data Scientist",
+          "Junior Data Scientist",
+          "Senior Data Scientist",
+          "Decision Scientist",
+          "Quantitative Analyst",
+          "Statistician"
+        ],
+        "de": [
+          "Datenwissenschaftler",
+          "Statistiker"
+        ],
+        "fr": [
+          "Data scientist",
+          "Scientifique des données",
+          "Statisticien"
+        ]
+      }
+    },
+    {
+      "id": "business-analyst",
+      "name": "Business Analyst",
+      "description": "Translating business needs into requirements, processes and solutions.",
+      "languages": {
+        "en": [
+          "Business Analyst",
+          "IT Business Analyst",
+          "Business Systems Analyst",
+          "Requirements Engineer",
+          "Process Analyst",
+          "Functional Analyst"
+        ],
+        "de": [
+          "Geschäftsprozessanalyst",
+          "Anforderungsmanager",
+          "Prozessanalyst"
+        ],
+        "fr": [
+          "Analyste métier",
+          "Business analyste",
+          "Analyste fonctionnel",
+          "Analyste des processus"
+        ]
+      }
+    },
+    {
+      "id": "business-intelligence",
+      "name": "Business Intelligence (BI)",
+      "description": "Dashboards, KPIs and BI tools such as Power BI or Tableau.",
+      "languages": {
+        "en": [
+          "BI Analyst",
+          "BI Developer",
+          "Business Intelligence Analyst",
+          "Business Intelligence Developer",
+          "Power BI Developer",
+          "Tableau Developer"
+        ],
+        "de": [
+          "BI-Analyst",
+          "BI-Entwickler",
+          "Business-Intelligence-Analyst",
+          "Business Intelligence Entwickler"
+        ],
+        "fr": [
+          "Analyste BI",
+          "Développeur BI",
+          "Consultant BI"
+        ]
+      }
+    },
+    {
       "id": "gis-geodata",
       "name": "GIS / geodata",
       "description": "Geospatial analysis, GIS engineering, and location data roles.",

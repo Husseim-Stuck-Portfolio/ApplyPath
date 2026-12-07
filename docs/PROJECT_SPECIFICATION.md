@@ -80,7 +80,7 @@ The public project is designed for community review and improvement. Its reposit
 
 ### 4.6 AI provider choice
 
-- Start with AI disabled. Let users choose Claude Code, an OpenAI-compatible remote endpoint, an OpenAI-compatible local endpoint, or keep AI disabled.
+- Use Claude Code when it is installed and nothing else is chosen; otherwise start with AI off. Let users choose Claude Code, an OpenAI-compatible remote endpoint, an OpenAI-compatible local endpoint, or keep AI disabled.
 - Route structured one-shot actions through the configured provider and show the selected provider in consent text.
 - Require HTTPS for remote endpoints; permit HTTP only for loopback addresses. Do not follow endpoint redirects with a bearer API key.
 - Store API keys in the operating-system credential vault when available, with an explicitly labeled restricted-permission local file as a user-selected fallback.
@@ -103,7 +103,7 @@ ApplyPath stores job records, candidate profile data, answer libraries, and priv
 | Use remote OpenAI-compatible AI | Selected prompt and input text; the configured API key authenticates the request | The configured endpoint receives each user-started request and applies its own privacy/retention terms. |
 | Use a local AI endpoint | Selected prompt and input text sent to loopback | This remains on-device only if the local service/model does not relay data. |
 | Upload a downloaded AI brief | Brief and any candidate files chosen for upload | The user's chosen AI provider receives the uploaded files; the action occurs outside ApplyPath. |
-| Use an optional tracker or cloud integration | The selected job or status, explicitly attached files, and authentication data needed by the integration | The configured service receives the selected information when the user enables or invokes sync. |
+| Use the optional tracker integration | The selected job or status, explicitly attached files, and authentication data needed by the integration | The configured service receives the selected information when the user enables or invokes sync. |
 | Export a community contribution | The individual question or skill data shown in the review step | The chosen GitHub issue or pull request receives only what the user confirms. |
 
 ApplyPath must not claim that all information stays on-device. Search, AI, employer submissions, optional integrations, and community contributions have distinct external data flows. There is no ApplyPath-operated data collection server, analytics, or telemetry in the current design.

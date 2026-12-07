@@ -24,7 +24,7 @@ import streamlit as st
 from application_autopilot import job_portals, saved_for_later
 from application_autopilot.cli import _platform_search_url
 from application_autopilot.application_profile import PROFILE_FIELDS, load_application_profile, profile_path, save_application_profile
-from application_autopilot.application_insights import attach_posting_url, get_rxresume_application_snapshot, import_linked_applications, imported_application_ids, imported_posting_urls
+from application_autopilot.application_insights import attach_posting_url, get_rxresume_application_snapshot, import_label, import_linked_applications, imported_application_ids, imported_posting_urls, recent_rxresume_imports
 from application_autopilot.application_answers import APPLICATION_ANSWER_CATEGORIES, CHOICE_TYPES, LEAVE_BLANK, answer_catalog_path, is_leave_blank, load_answer_catalog, matching_answer, normalize_answer_language, normalize_question, parse_question_phrasings, save_answer, save_answer_catalog, save_pending_question, save_translation_draft, save_translation_drafts, seed_default_questions, synchronize_translation_companions
 from application_autopilot.application_preparation import build_application_brief, latest_unanswered_questions_file, load_unanswered_questions, save_prepared_pdf
 from application_autopilot.ai_job_extraction import JobExtractionError, extract_public_job_posting_with_ai
@@ -35,9 +35,10 @@ from application_autopilot.candidate_skills import load_skill_overrides, save_sk
 from application_autopilot.candidate_profile_edits import apply_candidate_profile_edits, load_candidate_profile_edits, save_candidate_profile_edits
 from application_autopilot.profile_import import import_resume_json
 from application_autopilot.browser_apply import browser_support_status
-from application_autopilot.cloud_sync import CloudSyncError, check_cloud_status, sync_local_jobs
 from application_autopilot.config import load_local_environment
 from application_autopilot.db import (
+    allow_early_reapply,
+    early_reapply_ids,
     STATUSES,
     connect,
     canonicalize_url,
@@ -126,6 +127,7 @@ def _load_jobs() -> list[dict]:
         jobs = [dict(row) for row in list_jobs(connection, limit=500)]
         sync_rows = list_integration_syncs(connection)
         application_rows = [dict(row) for row in list_application_history(connection)]
+        early_reapply = early_reapply_ids(connection)
         duplicate_rows = [dict(row) for row in list_job_deduplications(connection)]
         integrations: dict[int, dict[str, dict]] = {}
         duplicate_map = {int(row["duplicate_job_id"]): row for row in duplicate_rows}
@@ -148,7 +150,8 @@ def _load_jobs() -> list[dict]:
                 reapply_after = add_months(applied_on, 6)
                 job["latest_applied_on"] = applied_on.isoformat()
                 job["reapply_after"] = reapply_after.isoformat()
-                job["reapplication_open"] = date.today() >= reapply_after
+                job["reapplication_open"] = date.today() >= reapply_after or int(job["id"]) in early_reapply
+                job["early_reapply_confirmed"] = date.today() < reapply_after and int(job["id"]) in early_reapply
             else:
                 job["latest_applied_on"] = ""
                 job["reapply_after"] = ""
@@ -299,6 +302,19 @@ def _same_role_in_rxresume(job: dict, application: dict) -> bool:
     return same_role(job, {**application, "title": application.get("role") or application.get("title") or ""})
 
 
+def _reapply_key(job: dict) -> str:
+    return _application_url_key(job.get("url")) or f"{job.get('company')}|{job.get('title')}|{job.get('location')}".casefold()
+
+
+def _reapply_confirmed_keys() -> set[str]:
+    keys = st.session_state.get("discovery_reapply_confirmed")
+    return keys if isinstance(keys, set) else set()
+
+
+def _confirm_discovery_reapply(job: dict) -> None:
+    st.session_state["discovery_reapply_confirmed"] = _reapply_confirmed_keys() | {_reapply_key(job)}
+
+
 def _annotate_discovery_applications(results: list[dict], applications: list[dict], local_jobs: list[dict]) -> None:
     """Mark discovered cards already tracked or applied to, preserving six-month reapplications."""
     submitted_apps = [application for application in applications if _application_may_be_a_prior_attempt(application)]
@@ -358,13 +374,18 @@ def _annotate_discovery_applications(results: list[dict], applications: list[dic
             applied_on = max((value for value in dates if value is not None), default=None)
             reapply_after = add_months(applied_on, 6) if applied_on else None
             active = any(_application_is_active(item) for item in matches)
-            blocked = unknown or active or bool(reapply_after and date.today() < reapply_after)
+            within_window = bool(reapply_after and date.today() < reapply_after)
+            # you confirmed on the card that you really want to apply again within six months
+            reapply_confirmed = within_window and not unknown and not active and _reapply_key(job) in _reapply_confirmed_keys()
+            blocked = unknown or active or (within_window and not reapply_confirmed)
             job["application_match"] = {
                 "kind": "applied",
                 "source": source,
                 "application_date": applied_on.isoformat() if applied_on else "",
                 "reapply_after": reapply_after.isoformat() if reapply_after else "",
                 "blocked": blocked,
+                "within_window": within_window,
+                "reapply_confirmed": reapply_confirmed,
                 "hide_by_default": blocked,
                 "date_unknown": unknown,
                 "active": active,
@@ -635,6 +656,7 @@ def _save_search_records(records: list[dict], query: str, region: str, target_st
         payload["autopilot_region"] = region
         record["source_payload"] = payload
         source_rows = candidate.get("autopilot_sources")
+        record["_reapply_confirmed"] = bool((candidate.get("application_match") or {}).get("reapply_confirmed"))
         prepared.append((record, source_rows[1:] if isinstance(source_rows, list) else []))
 
     saved_ids: list[int] = []
@@ -654,6 +676,8 @@ def _save_search_records(records: list[dict], query: str, region: str, target_st
                     }
                     upsert_job(connection, duplicate_source)
                 update_status(connection, saved_id, target_status)
+                if record.get("_reapply_confirmed"):
+                    allow_early_reapply(connection, saved_id)  # you confirmed applying again within six months
                 saved_ids.append(saved_id)
             provider_names = sorted({str(item.get("source") or "unknown") for item in records})
             log_activity(
@@ -889,7 +913,7 @@ def _application_insights_tab(rx_snapshot: dict) -> None:
         counts[1].metric("Importable from original posting links", len(pending_linked))
         counts[2].metric("Linkless awaiting import", len(pending_missing))
         counts[3].metric("Still need a real link", len(missing_links))
-        st.caption("Importing copies tracker titles, companies, locations, dates and stages to your private local pipeline. It does not write to RxResume or Supabase. Records with no original URL are kept as historical entries; no link is invented, and they cannot be applied to or cloud-synced until a real posting link is attached.")
+        st.caption("Importing copies tracker titles, companies, locations, dates and stages to your private local pipeline. It does not write to RxResume. Records with no original URL are kept as historical entries; no link is invented, and they cannot be applied to or synced until a real posting link is attached.")
         if pending_linked and st.button(f"Import {len(pending_linked)} linked posting(s)", type="primary", key="import_rxresume_linked_jobs"):
             try:
                 result = import_linked_applications(pending_linked, data_dir)
@@ -1158,7 +1182,7 @@ def _answer_translation_queue(entries: list[dict], catalog: dict, data_dir: Path
                 import pandas as pd
 
                 st.markdown("### Translate several English answers into German")
-                st.caption(f"Select up to 10 groups. {ai_provider_name} receives only the selected English questions, phrasings, and answers. Each returned German row remains an unapproved draft.")
+                st.caption(f"Select as many groups as you like; they wait in a queue and {ai_provider_name} translates them ten at a time in the background. {ai_provider_name} receives only the selected English questions, phrasings, and answers. Each returned German row remains an unapproved draft.")
                 selection_rows = [{
                     "id": pair["target"]["id"],
                     "Translate": False,
@@ -1166,9 +1190,9 @@ def _answer_translation_queue(entries: list[dict], catalog: dict, data_dir: Path
                     "English answer": str(pair["source"].get("answer") or ""),
                     "German row": str(pair["target"].get("question") or ""),
                 } for pair in german_sources]
-                frame = pd.DataFrame(selection_rows).set_index("id")
                 generation = int(st.session_state.get("answer_translation_batch_generation", 0))
-                table_key = f"answer_translation_batch_table_{generation}"
+                table_key = web_pages.table_select_all(f"answer_translation_batch_table_{generation}", selection_rows, [("Translate", "Select all")])
+                frame = pd.DataFrame(selection_rows).set_index("id")
                 edited = st.data_editor(
                     frame,
                     key=table_key,
@@ -1195,30 +1219,21 @@ def _answer_translation_queue(entries: list[dict], catalog: dict, data_dir: Path
                     key=f"answer_translation_batch_consent_{generation}",
                     help=f"The candidate profile, CV, job description, and other answer groups are not included. {ai_provider_name} processes this content under its own privacy and billing terms.",
                 )
-                if len(selected_pairs) > 10:
-                    st.warning("Select no more than 10 groups in one batch.")
                 st.caption("Only the selected text is sent. Review every draft before approving exact-match reuse.")
                 if st.button(
-                    f"Draft {len(selected_pairs)} German translation(s) with {ai_provider_name}",
+                    f"Queue {len(selected_pairs)} German translation(s) for {ai_provider_name}",
                     type="primary",
-                    disabled=not selected_pairs or len(selected_pairs) > 10 or not consent,
+                    disabled=not selected_pairs or not consent,
                     key=f"answer_translation_batch_button_{generation}",
                 ):
-                    request_groups = [{
-                        "id": pair["target"]["id"],
-                        "question": str(pair["source"].get("question") or ""),
-                        "aliases": list(pair["source"].get("aliases") or []),
-                        "answer": str(pair["source"].get("answer") or ""),
-                    } for pair in selected_pairs]
-                    try:
-                        with st.spinner(f"{ai_provider_name} is translating {len(request_groups)} selected group(s)…"):
-                            translations = translate_application_answers_batch(request_groups, target_language="German", provider_key=ai_provider)
-                            save_translation_drafts(translations, data_dir=data_dir)
-                        st.session_state["answer_translation_batch_generation"] = generation + 1
-                        st.success(f"Saved {len(translations)} German translations as unapproved drafts. Review them in the Answer library table.")
-                        st.rerun()
-                    except (OSError, ValueError, TranslationError) as exc:
-                        st.error(str(exc))
+                    from application_autopilot import ai_task_queue
+
+                    added = ai_task_queue.enqueue("translate_german", [pair["target"]["id"] for pair in selected_pairs], provider=ai_provider)
+                    ai_task_queue.ensure_worker(PROJECT_ROOT)
+                    st.session_state["answer_translation_batch_generation"] = generation + 1
+                    st.toast(f"{added} translation(s) queued.")
+                    st.rerun()
+                web_pages.ai_queue_panel("translate_german", str(PROJECT_ROOT))
                 st.divider()
         for entry in pending:
             source_question, source_aliases, source_answer, translate_question = _translation_source(entry, entries)
@@ -1284,6 +1299,13 @@ def _answer_review_table(entries: list[dict], catalog: dict, data_dir: Path, wid
             "Remove": False,
             "Confirm accurate + approve exact-match reuse": bool(entry.get("approved_for_reuse")),
         })
+    approve_column, remove_column = "Confirm accurate + approve exact-match reuse", "Remove"
+    editor_key = web_pages.table_select_all(widget_key, rows, [(approve_column, "Select all answered · approve"), (remove_column, "Select all · remove")])
+    if (st.session_state.get(f"{widget_key}__forced") or {}).get(approve_column):
+        # "approve all" only ticks rows that have an answer (or Leave blank); empty ones cannot be approved
+        for row in rows:
+            if not (str(row.get("Answer") or "").strip() or row.get("Leave blank")):
+                row[approve_column] = False
     frame = pd.DataFrame(rows).set_index("id")
     column_order = [
         "Question phrasings", "Answer", "Leave blank", "Options", "Category", "Language", "Source", "Translation status", "Translation source answer", "Review notes", "Review state", "Remove",
@@ -1291,7 +1313,7 @@ def _answer_review_table(entries: list[dict], catalog: dict, data_dir: Path, wid
     ]
     edited = st.data_editor(
         frame,
-        key=widget_key,
+        key=editor_key,
         hide_index=True,
         width="stretch",
         num_rows="fixed",
@@ -1387,8 +1409,236 @@ def _answer_review_table(entries: list[dict], catalog: dict, data_dir: Path, wid
     except ValueError as exc:
         st.error(str(exc))
         return
+    web_pages.table_select_all_reset(widget_key, [approve_column, remove_column])
     st.success(f"Your changes are saved locally. {len(remove_ids)} question group(s) removed. Only checked, answered rows are available for exact-match reuse.")
     st.rerun()
+
+
+COMMUNITY_SHARE_GOAL = 20
+COMMUNITY_SHARE_LIMIT = 50  # questions pre-selected and sent per share
+
+
+def _community_bar(waiting: int) -> None:
+    """Progress bar that counts up to 20 and changes from green to red in one solid colour as it fills."""
+    shown = min(waiting, COMMUNITY_SHARE_GOAL)
+    fill = shown / COMMUNITY_SHARE_GOAL
+    # green up to 30 % full, then a gradual shift to red at 100 %
+    shift = 0.0 if fill <= 0.3 else (fill - 0.3) / 0.7
+    green, red = (22, 163, 74), (220, 38, 38)
+    color = "rgb(" + ",".join(str(round(g + (r - g) * shift)) for g, r in zip(green, red)) + ")"
+    label = f"{shown} of {COMMUNITY_SHARE_GOAL} questions ready to share" + (" · the bar is full, time to share!" if shown == COMMUNITY_SHARE_GOAL else "")
+    st.markdown(
+        f'<div style="margin:.4rem 0 .9rem"><div style="font-size:.95rem;font-weight:600;margin-bottom:.35rem">{label}</div>'
+        f'<div style="background:#e5e7eb;border-radius:999px;height:16px;overflow:hidden">'
+        f'<div style="width:{fill * 100:.0f}%;background:{color};height:100%;border-radius:999px;transition:width .4s"></div></div></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def _similar_question_groups(items: list[dict], threshold: float = 0.85) -> list[list[dict]]:
+    """Groups of near-identical question wordings (same language), for merging before sharing."""
+    import difflib
+
+    def norm(text: str) -> str:
+        return re.sub(r"[^a-z0-9äöüß ]+", "", re.sub(r"\s+", " ", text.casefold())).strip()
+
+    texts = [norm(str(item.get("question") or "")) for item in items]
+    parent = list(range(len(items)))
+
+    def root(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    for i in range(len(items)):
+        for j in range(i + 1, len(items)):
+            if items[i].get("language") != items[j].get("language") or not texts[i] or not texts[j]:
+                continue
+            matcher = difflib.SequenceMatcher(None, texts[i], texts[j])
+            if matcher.real_quick_ratio() >= threshold and matcher.quick_ratio() >= threshold and matcher.ratio() >= threshold:
+                parent[root(j)] = root(i)
+    groups: dict[int, list[dict]] = {}
+    for index, item in enumerate(items):
+        groups.setdefault(root(index), []).append(item)
+    return [group for group in groups.values() if len(group) > 1]
+COMMUNITY_QUOTE = ("“Alone we can do so little; together we can do so much.”", "Helen Keller")
+_CONFETTI_HTML = """
+<div style="position:relative;height:230px;font-family:system-ui,-apple-system,sans-serif;text-align:center;overflow:hidden">
+<canvas id="c" style="position:absolute;inset:0;width:100%;height:100%"></canvas>
+<div style="position:relative;padding-top:52px">
+<div style="font-size:30px;font-weight:700;color:#0f5f5a">Thank you!</div>
+<div style="font-size:16px;color:#334e68;margin-top:6px">__COUNT__ question(s) on their way to the community.</div>
+<div style="font-size:18px;font-style:italic;color:#102a43;margin-top:18px">__QUOTE__</div>
+<div style="font-size:13px;color:#627d98;margin-top:4px">__AUTHOR__</div>
+</div></div>
+<script>
+const c=document.getElementById('c'),x=c.getContext('2d');c.width=c.offsetWidth;c.height=c.offsetHeight;
+const colors=['#16877f','#f0b429','#e12d39','#2186eb','#8e44ad','#27ab83'];
+const p=Array.from({length:160},()=>({x:Math.random()*c.width,y:-Math.random()*c.height,w:6+Math.random()*6,h:8+Math.random()*8,
+ v:2+Math.random()*3,s:(Math.random()-.5)*2,r:Math.random()*6,dr:(Math.random()-.5)*.2,col:colors[Math.floor(Math.random()*colors.length)]}));
+let t=0;(function f(){x.clearRect(0,0,c.width,c.height);for(const q of p){q.y+=q.v;q.x+=q.s;q.r+=q.dr;
+ x.save();x.translate(q.x,q.y);x.rotate(q.r);x.fillStyle=q.col;x.fillRect(-q.w/2,-q.h/2,q.w,q.h);x.restore();}
+ if(++t<260)requestAnimationFrame(f);else x.clearRect(0,0,c.width,c.height);})();
+</script>
+"""
+
+
+def _community_celebration(count: int) -> None:
+    import streamlit.components.v1 as components
+
+    quote, author = COMMUNITY_QUOTE
+    components.html(_CONFETTI_HTML.replace("__COUNT__", str(int(count))).replace("__QUOTE__", html_lib.escape(quote))
+                    .replace("__AUTHOR__", "– " + html_lib.escape(author)), height=240)
+
+
+COMMUNITY_GET_GOAL = 100
+
+
+def _community_get_section(community, data_dir: Path) -> None:
+    """Get the community's questions: a bar (up to 100) of approved questions not in your library yet, checked once a week."""
+    st.markdown("#### ⬇️ Get the community's questions")
+    check = community.weekly_check(data_dir, force=bool(st.session_state.pop("community_check_now", False)))
+    waiting = int(check.get("new") or 0)
+    shown = min(waiting, COMMUNITY_GET_GOAL)
+    checked = ""
+    if check.get("checked_at"):
+        try:
+            checked = datetime.fromisoformat(check["checked_at"]).astimezone().strftime("%d %b %Y, %H:%M")
+        except ValueError:
+            checked = ""
+    label = (f"{shown} of {COMMUNITY_GET_GOAL} new community questions waiting for you" if waiting <= COMMUNITY_GET_GOAL
+             else f"{COMMUNITY_GET_GOAL}+ new community questions waiting for you")
+    st.markdown(
+        f'<div style="margin:.4rem 0 .3rem"><div style="font-size:.95rem;font-weight:600;margin-bottom:.35rem">{label}</div>'
+        f'<div style="background:#e5e7eb;border-radius:999px;height:16px;overflow:hidden">'
+        f'<div style="width:{shown}%;background:#2563eb;height:100%;border-radius:999px;transition:width .4s"></div></div></div>',
+        unsafe_allow_html=True,
+    )
+    st.caption((f"Checked {checked}. " if checked else "") + "ApplyPath looks for new community questions once a week when you open the Answer library; "
+               "only a read request is sent, nothing about you.")
+    if check.get("error"):
+        st.info(check["error"])
+    get_col, check_col = st.columns([3, 1])
+    if get_col.button(f"⬇️ Get the community's questions{f' ({waiting})' if waiting else ''}", key="community_get", type="primary" if waiting else "secondary",
+                      width="stretch", help="Adds questions other job seekers shared to your library, without answers. You answer them yourself."):
+        try:
+            added = community.add_to_library(community.fetch_questions(), data_dir)
+        except community.CommunityError as exc:
+            st.warning(str(exc))
+        else:
+            community.reset_check(data_dir)
+            st.success(f"{added} new question(s) added to your library to answer." if added else "You already have every community question.")
+            if added:
+                st.rerun()
+    if check_col.button("🔄 Check now", key="community_check", width="stretch"):
+        st.session_state["community_check_now"] = True
+        st.rerun()
+
+
+@st.dialog("Share questions with the community")
+def _community_share_dialog(selected: list[dict], shared_before: set[str], data_dir: Path) -> None:
+    """Last check before sending: only the question wording leaves this computer."""
+    from application_autopilot import community_questions as community
+    from application_autopilot.community_contributions import CommunityContributionError
+    from application_autopilot.private_store import save_json
+
+    st.markdown(f"You are about to share **{len(selected)} question(s)**: only their wording, language and category. "
+                "Your answers, employer names, links, dates and notes stay on this computer.")
+    with st.expander("See the questions"):
+        for item in selected:
+            st.caption(f"• {item.get('question', '')}")
+    reviewed = st.checkbox("I checked these questions: no employer names, personal details or confidential wording.", key="community_dialog_reviewed")
+    if st.button("🌍 Yes, share them", type="primary", disabled=not reviewed, width="stretch", key="community_dialog_share"):
+        try:
+            result = community.share_questions(selected)
+        except (CommunityContributionError, community.CommunityError) as exc:
+            st.error(str(exc))
+        else:
+            save_json("community_shared.json", sorted(shared_before | {str(item.get("id")) for item in selected}), data_dir)
+            st.session_state["community_celebrate"] = result["shared"] + result["already_known"]
+            st.rerun()
+
+
+def _community_questions_box(entries: list[dict], data_dir: Path) -> None:
+    """Answer library, top of the page: the bar and one Share button; everything else opens on demand. Answers never leave."""
+    from application_autopilot import community_questions as community
+    from application_autopilot.community_contributions import CommunityContributionError, question_contribution_json
+    from application_autopilot.private_store import load_json, save_json
+
+    with st.container(border=True):
+        st.markdown("### 🌍 Share questions with the ApplyPath community")
+        celebrated = st.session_state.pop("community_celebrate", 0)
+        if celebrated:
+            _community_celebration(celebrated)
+        shared_before = set(load_json("community_shared.json", [], data_dir) or [])
+        # merged wordings: {dropped question id: id of the wording kept}; only the kept one is shared
+        merged = dict(load_json("community_merged.json", {}, data_dir) or {})
+        # questions you met or added yourself; ApplyPath's own starter questions and the community's are already shared
+        to_share = [item for item in entries if str(item.get("question") or "").strip()
+                    and item.get("source") not in {"community", "seeded_draft", "paired_translation"}
+                    and str(item.get("id")) not in shared_before and str(item.get("id")) not in merged]
+        _community_bar(len(to_share))
+        button_slot = st.container()  # filled below, once the selection in the details is known
+        configured = community.is_configured()
+        with st.expander("Choose the questions, merge similar ones, get the community's questions"):
+            st.success("🔒 **Your answers stay on this computer and are never shared.** Only the wording of the questions, their language "
+                       "and category are sent, so other job seekers can prepare for them too. Employer names, links, dates, notes and your "
+                       "profile are never included.")
+            if not to_share:
+                st.caption(f"All your questions are shared ({len(shared_before)} so far). New questions you meet on application forms will fill the bar again.")
+            groups = _similar_question_groups(to_share)
+            if groups:
+                with st.container(border=True):
+                    st.markdown(f"**🔗 {len(groups)} group(s) of similar questions · merge them so each is shared once**")
+                    st.caption("Pick the wording to share for each group. The others are not shared; your answer library stays as it is.")
+                    keep_choice: dict[int, str] = {}
+                    for number, group in enumerate(groups):
+                        options = [str(item.get("id")) for item in group]
+                        wording = {str(item.get("id")): str(item.get("question") or "") for item in group}
+                        keep_choice[number] = st.radio(f"Group {number + 1}", options, format_func=wording.get,
+                                                       key=f"community_merge_{number}_{'-'.join(options)}")
+                        if st.button("Merge this group", key=f"community_merge_btn_{'-'.join(options)}"):
+                            merged.update({option: keep_choice[number] for option in options if option != keep_choice[number]})
+                            save_json("community_merged.json", merged, data_dir)
+                            st.rerun()
+                    if len(groups) > 1 and st.button(f"Merge all {len(groups)} groups", key="community_merge_all", type="primary"):
+                        for number, group in enumerate(groups):
+                            merged.update({str(item.get("id")): keep_choice[number] for item in group if str(item.get("id")) != keep_choice[number]})
+                        save_json("community_merged.json", merged, data_dir)
+                        st.rerun()
+            labels = {str(item.get("id")): f"{item.get('question', '')[:130]} · {item.get('language', 'English')}" for item in to_share}
+            # up to 50 questions waiting to be shared start selected; untick the ones you want to keep to yourself
+            selection_key = "community_question_selection_" + hashlib.sha1("|".join(sorted(labels)).encode()).hexdigest()[:10]
+            selected_ids = st.multiselect(f"Questions to share (up to {COMMUNITY_SHARE_LIMIT} at a time are selected; remove any you want to keep private)",
+                                          list(labels), default=list(labels)[:COMMUNITY_SHARE_LIMIT], format_func=labels.get,
+                                          max_selections=COMMUNITY_SHARE_LIMIT, key=selection_key) if labels else []
+            if len(labels) > COMMUNITY_SHARE_LIMIT:
+                st.caption(f"{len(labels) - len(selected_ids)} more question(s) are waiting; they will be selected after this share.")
+            selected = [item for item in to_share if str(item.get("id")) in set(selected_ids)]
+            if not configured:
+                st.warning("Sharing is not connected to the community server in this copy yet: the Supabase project URL and publishable key "
+                           "are missing from `data/community.json` (setup steps in `community/README.md`). Until then you can download the questions as a file.")
+                if selected:
+                    reviewed = st.checkbox("I checked these questions: no employer names, personal details or confidential wording.",
+                                           key="community_question_reviewed")
+                    try:
+                        st.download_button("Download the selected questions as a file", data=question_contribution_json(selected),
+                                           file_name="applypath-community-questions.json", mime="application/json",
+                                           disabled=not reviewed, key="community_question_download")
+                    except CommunityContributionError as exc:
+                        st.error(str(exc))
+            else:
+                _community_get_section(community, data_dir)
+            st.caption("Shared questions are checked by the ApplyPath team before anyone else sees them.")
+        with button_slot:
+            st.markdown('<style>.st-key-community_share button{min-height:4rem;font-size:1.3rem;font-weight:700;border-radius:14px}'
+                        '.st-key-community_share button p{font-size:1.3rem}</style>', unsafe_allow_html=True)
+            if st.button(f"🌍 Share {len(selected)} question(s) with the community", type="primary", key="community_share", width="stretch",
+                         disabled=not (selected and configured),
+                         help=None if configured else "Not connected to the community server yet: open the details below."):
+                st.session_state.pop("community_dialog_reviewed", None)
+                _community_share_dialog(selected, shared_before, data_dir)
 
 
 def _answer_library_tab(jobs: list[dict] | None = None) -> None:
@@ -1417,8 +1667,15 @@ def _answer_library_tab(jobs: list[dict] | None = None) -> None:
         german_profile=german_profile,
         skill_terms=list(evidence.get("skills") or []),
     )
+    try:  # questions that ship with this release (collected from the community)
+        from application_autopilot.community_questions import add_bundled_questions
+
+        add_bundled_questions(data_dir)
+    except Exception:  # a damaged seed file must not break the library
+        pass
     catalog = load_answer_catalog(data_dir)
     entries = catalog["answers"]
+    _community_questions_box(entries, data_dir)
     reusable_count = sum(bool(item.get("approved_for_reuse")) and bool(item.get("answer")) for item in entries)
     drafts = sum(bool(item.get("answer")) and not item.get("approved_for_reuse") for item in entries)
     unanswered = sum(not bool(item.get("answer")) for item in entries)
@@ -1468,98 +1725,58 @@ def _answer_library_tab(jobs: list[dict] | None = None) -> None:
                 st.rerun()
 
     web_pages.choice_questions_section(entries)
-    web_pages.answer_writer_section(SimpleNamespace(project_root=PROJECT_ROOT), entries, jobs or [])
-    web_pages.answer_drafting_section(SimpleNamespace(project_root=PROJECT_ROOT), entries, jobs or [])
-    web_pages.answer_ai_review_section(SimpleNamespace(project_root=PROJECT_ROOT), entries, jobs or [])
+    web_pages.answer_writer_section(SimpleNamespace(project_root=PROJECT_ROOT, navigate=_navigate), entries, jobs or [])
+    web_pages.answer_drafting_section(SimpleNamespace(project_root=PROJECT_ROOT, navigate=_navigate), entries, jobs or [])
+    web_pages.answer_ai_review_section(SimpleNamespace(project_root=PROJECT_ROOT, navigate=_navigate), entries, jobs or [])
     web_pages.answer_writing_check(entries)
 
-    st.markdown("### Review and answer questions")
     _answer_translation_queue(entries, catalog, data_dir)
-    custom_categories = sorted({str(item.get("category") or "Other") for item in entries if item.get("category") and item.get("category") not in APPLICATION_ANSWER_CATEGORIES}, key=str.casefold)
-    category_names = list(APPLICATION_ANSWER_CATEGORIES) + custom_categories
-    review_entries = [item for item in visible_entries if not item.get("approved_for_reuse")]
-    tabs = st.tabs([f"Review queue · {len(review_entries)}", *category_names])
-    with tabs[0]:
-        st.caption("The last checkbox is the final approval. Leave it unticked while an answer or its evidence still needs review. Category and language are editable text fields.")
-        _answer_review_table(review_entries, catalog, data_dir, "answer_review_queue_editor")
-    for index, category in enumerate(category_names, start=1):
-        with tabs[index]:
-            st.caption("Add multiple answer groups in this category. Phrasings in the same row share an answer; separate rows keep their own answers.")
-            category_entries = [item for item in visible_entries if str(item.get("category") or "Other") == category]
-            _answer_review_table(category_entries, catalog, data_dir, f"answer_category_{index}_editor")
-            with st.form(f"answer_library_add_{index}"):
-                phrasings = st.text_area(
-                    "Question phrasings",
-                    height=80,
-                    placeholder='What is your notice period?, When could you start?\n"Could you tell us your salary expectations?"',
-                )
-                answer = st.text_area("Your definite answer", height=100, placeholder="Enter only an answer that is true for you.")
-                leave_blank = st.checkbox("Leave this field blank (e.g. no middle name)", key=f"answer_library_blank_{index}")
-                language = st.radio("Answer language", ["English", "German"], horizontal=True, key=f"answer_library_language_{index}")
-                add_answer = st.form_submit_button(f"Add answer group to {category}")
-            if add_answer:
-                phrases = parse_question_phrasings(phrasings)
-                if not phrases or not (answer.strip() or leave_blank):
-                    st.error("Enter at least one question phrasing and a definite answer (or tick Leave blank).")
-                else:
-                    try:
-                        save_answer(
-                            phrases[0],
-                            LEAVE_BLANK if leave_blank else answer,
-                            category=category,
-                            language=language,
-                            aliases=phrases[1:],
-                            approved_for_reuse=False,
-                            data_dir=data_dir,
-                        )
-                        st.success("Saved as a draft. Review it in the table and tick the final approval only when accurate.")
-                        st.rerun()
-                    except ValueError as exc:
-                        st.error(str(exc))
-    with st.expander("Share generic question wording with the ApplyPath community", expanded=False):
-        st.caption("Choose questions you have actually seen. ApplyPath prepares a question-only JSON file for review; it never includes your answer, aliases, company, job ID, date, URL, notes, or candidate profile. Private custom category names are changed to Other.")
-        contribution_labels = {
-            str(item.get("id")): f"{item.get('question', '')[:130]} · {item.get('language', 'English')}"
-            for item in entries if str(item.get("question") or "").strip()
-        }
-        selected_question_ids = st.multiselect(
-            "Questions to prepare",
-            list(contribution_labels),
-            format_func=contribution_labels.get,
-            key="community_question_selection",
-        )
-        question_review_signature = tuple(sorted(
-            (str(item.get("id")), str(item.get("question") or ""), str(item.get("category") or ""), str(item.get("language") or "English"))
-            for item in entries if str(item.get("id")) in set(selected_question_ids)
-        ))
-        if st.session_state.get("community_question_review_signature") != question_review_signature:
-            st.session_state["community_question_review_signature"] = question_review_signature
-            st.session_state["community_question_reviewed"] = False
-        reviewed_for_sharing = st.checkbox(
-            "I reviewed each question and removed employer names, personal details, and wording copied from confidential material.",
-            key="community_question_reviewed",
-        )
-        selected_questions = [item for item in entries if str(item.get("id")) in set(selected_question_ids)]
-        contribution_text = ""
-        try:
-            from application_autopilot.community_contributions import CommunityContributionError, question_contribution_json
-
-            if selected_questions:
-                contribution_text = question_contribution_json(selected_questions)
-                st.json(json.loads(contribution_text))
-        except CommunityContributionError as exc:
-            st.error(str(exc))
-        st.caption("This only downloads a file to your browser. To share it, submit a pull request that adds its entries to data/questions/public_seed.json, or use the repository's New reusable question issue form. A GitHub account is needed to submit it; ApplyPath does not push or upload it for you.")
-        if contribution_text:
-            st.download_button(
-                "Download question-only contribution JSON",
-                data=contribution_text,
-                file_name="applypath-community-questions.json",
-                mime="application/json",
-                disabled=not reviewed_for_sharing,
-                key="community_question_download",
-            )
-    st.caption(f"Stored privately on this computer: {answer_catalog_path(data_dir)}. Answers are never synced to Supabase or RxResume.")
+    need_review = sum(not item.get("approved_for_reuse") for item in entries)
+    review_open = st.expander(f"Review and answer questions · {need_review} need review", icon="📋", key="answer_review_section",
+                              on_change="rerun")
+    with review_open:
+        custom_categories = sorted({str(item.get("category") or "Other") for item in entries if item.get("category") and item.get("category") not in APPLICATION_ANSWER_CATEGORIES}, key=str.casefold)
+        category_names = list(APPLICATION_ANSWER_CATEGORIES) + custom_categories
+        review_entries = [item for item in visible_entries if not item.get("approved_for_reuse")]
+        tabs = st.tabs([f"Review queue · {len(review_entries)}", *category_names])
+        with tabs[0]:
+            st.caption("The last checkbox is the final approval. Leave it unticked while an answer or its evidence still needs review. Category and language are editable text fields.")
+            _answer_review_table(review_entries, catalog, data_dir, "answer_review_queue_editor")
+        for index, category in enumerate(category_names, start=1):
+            with tabs[index]:
+                st.caption("Add multiple answer groups in this category. Phrasings in the same row share an answer; separate rows keep their own answers.")
+                category_entries = [item for item in visible_entries if str(item.get("category") or "Other") == category]
+                _answer_review_table(category_entries, catalog, data_dir, f"answer_category_{index}_editor")
+                with st.form(f"answer_library_add_{index}"):
+                    phrasings = st.text_area(
+                        "Question phrasings",
+                        height=80,
+                        placeholder='What is your notice period?, When could you start?\n"Could you tell us your salary expectations?"',
+                    )
+                    answer = st.text_area("Your definite answer", height=100, placeholder="Enter only an answer that is true for you.")
+                    leave_blank = st.checkbox("Leave this field blank (e.g. no middle name)", key=f"answer_library_blank_{index}")
+                    language = st.radio("Answer language", ["English", "German"], horizontal=True, key=f"answer_library_language_{index}")
+                    add_answer = st.form_submit_button(f"Add answer group to {category}")
+                if add_answer:
+                    phrases = parse_question_phrasings(phrasings)
+                    if not phrases or not (answer.strip() or leave_blank):
+                        st.error("Enter at least one question phrasing and a definite answer (or tick Leave blank).")
+                    else:
+                        try:
+                            save_answer(
+                                phrases[0],
+                                LEAVE_BLANK if leave_blank else answer,
+                                category=category,
+                                language=language,
+                                aliases=phrases[1:],
+                                approved_for_reuse=False,
+                                data_dir=data_dir,
+                            )
+                            st.success("Saved as a draft. Review it in the table and tick the final approval only when accurate.")
+                            st.rerun()
+                        except ValueError as exc:
+                            st.error(str(exc))
+    st.caption(f"Stored privately on this computer: {answer_catalog_path(data_dir)}. Answers never leave this computer.")
 
 
 def _load_candidate_profile_documents() -> tuple[dict, dict]:
@@ -2229,7 +2446,7 @@ def _skill_intelligence_tab(jobs: list[dict]) -> None:
                 st.success(f"Added {name} to the local skill vocabulary.")
                 st.rerun()
 
-    st.caption("All learning notes and links stay in the local ApplyPath data folder. No CV text or learning log is sent to Supabase or Reactive Resume.")
+    st.caption("All learning notes and links stay in the local ApplyPath data folder. No CV text or learning log is sent to Reactive Resume or anywhere else.")
 
 
 def _sources_settings_tab() -> None:
@@ -2265,7 +2482,7 @@ def _sources_settings_tab() -> None:
                 options=exclusion_options,
                 default=ranking_preferences.get("excluded_job_types", []),
                 accept_new_options=True,
-                help="These terms are checked in the job title only. Discover jobs hides matches (you can reveal them); Rank & triage marks them vetoed.",
+                help="These terms are checked in the job title only. Discover jobs hides matches (you can reveal them); Rank & shortlist marks them vetoed.",
             )
             save_exclusions = st.form_submit_button("Save job-type exclusions")
         if save_exclusions:
@@ -2418,20 +2635,16 @@ def _sources_settings_tab() -> None:
 
 
 def _saved_for_later_tab(all_jobs: list[dict], entries: dict[str, dict]) -> None:
-    """Find → Saved for later: postings you parked, to decide on later."""
-    _page_hero(
-        "Find · decide later",
-        "Saved for later",
-        "Postings you found but are not ready to decide on. They stay in your local database, so duplicate checks still know them, "
-        "but they are kept out of Discover, Rank & triage, Match, Pipeline and Apply now until you bring them back.",
-    )
+    """Discover jobs → Saved for later: postings you parked, to decide on later."""
+    st.caption("Postings you found but are not ready to decide on. They stay in your local database, so duplicate checks still know them, "
+               "but they are taken out of every other list (New, Shortlist, Application desk, Apply now…) until you bring them back.")
     by_id = {int(job["id"]): job for job in all_jobs}
     rows = [(by_id[int(key)], entry) for key, entry in entries.items() if int(key) in by_id]
     missing = [key for key in entries if int(key) not in by_id]
     if missing:
         saved_for_later.unpark([int(key) for key in missing])
     if not rows:
-        st.info("Nothing saved for later. In Discover jobs (Python scan results) or on any selection of roles, use 🅿️ Save for later.")
+        st.info("Nothing saved for later. In the search results below or on any selection of roles, use 🅿️ Save for later.")
         return
     rank_ctx = SimpleNamespace(project_root=PROJECT_ROOT, search_keywords=_search_keywords)
     due_ids = saved_for_later.due(entries)
@@ -2480,8 +2693,9 @@ def _saved_for_later_tab(all_jobs: list[dict], entries: dict[str, dict]) -> None
                 note = st.text_area("Note", value=str(entry.get("note") or ""), key=f"later_note_{job_id}", height=70, placeholder="Why you saved it, what to check")
                 if st.button("Save note & reminder", key=f"later_save_{job_id}"):
                     saved_for_later.update(job_id, note=note, revisit_on=when.isoformat() if when else "")
+                    st.session_state["open_saved_for_later"] = True
                     st.rerun()
-                with st.expander("Posting text"):
+                if st.toggle("Show posting text", key=f"later_text_{job_id}"):
                     st.write(str(job.get("description_text") or "No description saved.")[:3000])
     chosen = [job for job, _ in rows if st.session_state.get(selection_keys[int(job["id"])])]
     st.markdown(f"#### {len(chosen)} selected")
@@ -2494,6 +2708,7 @@ def _saved_for_later_tab(all_jobs: list[dict], entries: dict[str, dict]) -> None
         saved_for_later.unpark(ids)
         for job_id in ids:
             st.session_state.pop(selection_keys[job_id], None)
+        st.session_state["open_saved_for_later"] = True
         st.success(f"{label} {len(ids)} posting(s).")
         st.rerun()
 
@@ -2506,7 +2721,7 @@ def _saved_for_later_tab(all_jobs: list[dict], entries: dict[str, dict]) -> None
     if actions[3].button("🙅 Not interested", key="later_drop", disabled=not chosen, width="stretch"):
         finish("not_interested", "Marked not interested:")
     with actions[4].popover("🗑️ Delete", width="stretch", disabled=not chosen):
-        st.caption("Deletes the selected postings and their local history from this computer. Reactive Resume and the cloud copy are not touched.")
+        st.caption("Deletes the selected postings and their local history from this computer. Reactive Resume is not touched.")
         if st.button(f"Delete {len(chosen)} posting(s)", key="later_delete", type="primary"):
             connection = connect()
             try:
@@ -2712,17 +2927,17 @@ def _connections_tab() -> None:
     _page_hero(
         "Choose what connects · AI and optional services",
         "Connections",
-        "The local workspace works without a cloud account. Choose an AI provider only when you want an AI-assisted action.",
+        "Everything works on this computer without an account. Choose an AI provider only when you want an AI-assisted action.",
     )
     flash_message = st.session_state.pop("connections_flash_message", "")
     if flash_message:
         st.success(str(flash_message))
-    st.info("Local job tracking, saved answers, and manual document preparation do not require accounts. The built-in CV importer accepts a Reactive Resume JSON export only, so an account may be needed to create that file. Apply now requires a Reactive Resume account, a read-only API key, and a Full access tracking key; Full access permits deletion in Reactive Resume, though ApplyPath does not use it to delete. Without those keys, the built-in Apply now runner is unavailable. Cloudflare and Supabase are not needed unless you choose optional cloud copies of selected job records.")
+    st.info("Local job tracking, saved answers, and manual document preparation do not require accounts. The built-in CV importer accepts a Reactive Resume JSON export only, so an account may be needed to create that file. Apply now requires a Reactive Resume account, a read-only API key, and a Full access tracking key; Full access permits deletion in Reactive Resume, though ApplyPath does not use it to delete. Without those keys, the built-in Apply now runner is unavailable.")
     settings = _load_local_settings()
 
     ai_settings = load_ai_settings()
     provider_choices = {
-        "AI disabled · manual workflows only": "manual",
+        "AI off · manual workflows only": "manual",
         "OpenAI-compatible API or local model": "openai_compatible",
         "Claude Code account": "claude_code",
     }
@@ -2731,7 +2946,7 @@ def _connections_tab() -> None:
     current_choice = reverse_provider_choices.get(current_ai_provider, next(iter(provider_choices)))
     with st.container(border=True):
         st.markdown("### AI provider")
-        st.caption("AI starts disabled. After you select a provider, each AI task starts only when you choose it. Claude Code sends prompts to an AI service for processing; a remote OpenAI-compatible endpoint receives the selected prompt and text. Requests may include candidate facts, answers, or job text, and are not sent to ApplyPath servers.")
+        st.caption("If Claude Code is installed on this computer, ApplyPath uses it until you choose something else; otherwise AI starts off. Each AI task starts only when you choose it. Claude Code sends prompts to an AI service for processing; a remote OpenAI-compatible endpoint receives the selected prompt and text. Requests may include candidate facts, answers, or job text, and are not sent to ApplyPath servers.")
         with st.form("ai_provider_settings_form"):
             provider_choice = st.selectbox("Use AI", list(provider_choices), index=list(provider_choices).index(current_choice))
             selected_provider = provider_choices[provider_choice]
@@ -2806,7 +3021,6 @@ def _connections_tab() -> None:
         "- **Claude Code account:** only if Claude Code is your selected provider or you use its interactive drafting tools.\n"
         "- **AI API account and key:** only for a remote OpenAI-compatible provider. A local Ollama/LM Studio endpoint needs no account.\n"
         "- **Reactive Resume:** the CV importer accepts a Reactive Resume JSON export only, so an account may be needed to create that file. Built-in Apply now needs a read-only key and a Full access tracking key; the latter also permits deletion in Reactive Resume. Without those keys, local search and document preparation remain available, but ApplyPath's Apply now runner cannot start.\n"
-        "- **Cloudflare Worker and Supabase:** not required for local use or the assisted apply flow; they are only for optional remote copies of selected job records.\n"
         "- **LinkedIn:** only if you choose to download your own Experience/Skills archive; ApplyPath never signs in or fetches your profile.\n"
         "- **GitHub:** only if you choose to share a reviewed, question-only contribution with the community. Employer-site sign-ins are handled by you in the visible browser."
     )
@@ -2870,15 +3084,15 @@ def _connections_tab() -> None:
         st.markdown(
         "1. **Structured AI tasks:** job extraction, answer translation, drafting, and review use the provider selected above. Claude Code runs through its local CLI; an OpenAI-compatible service receives a direct request from ApplyPath; a localhost model endpoint can process the request on this computer.\n"
         "2. **Manual AI work:** create a job brief locally, then download it and upload it to any AI service or local model you choose. This upload happens outside ApplyPath; the brief can contain candidate facts, the posting, and approved answers.\n"
-        "3. **AI disabled:** local profile, search, answer-library, and document review tools remain available, and you can prepare files manually. The interactive isolated job workspace and background multi-role draft generation queue currently require Claude Code."
+        "3. **AI off:** local profile, search, answer-library, and document review tools remain available, and you can prepare files manually. The interactive isolated job workspace and background multi-role draft generation queue currently require Claude Code."
         )
 
 
 def _infrastructure_tab(jobs: list[dict]) -> None:
     _page_hero(
-        "System health · selected sync only",
+        "System health · everything runs on this computer",
         "Your workspace and connected services",
-        "Check local setup and optional integrations. Keep job records on this computer, or configure a cloud copy and choose which records to send.",
+        "Check the local setup and the optional Reactive Resume tracker. Job records stay on this computer; only roles you select are sent to Reactive Resume.",
     )
     active_jobs = [job for job in jobs if not job.get("duplicate_of_job_id")]
     hidden_duplicates = [job for job in jobs if job.get("duplicate_of_job_id")]
@@ -2894,9 +3108,7 @@ def _infrastructure_tab(jobs: list[dict]) -> None:
     evidence = load_candidate_evidence(PROJECT_ROOT)
     rx_key_set = bool(os.environ.get("RXRESUME_API_KEY"))
     rx_write_key_set = bool(os.environ.get("RXRESUME_WRITE_API_KEY"))
-    api_url_set = bool(os.environ.get("APPLICATION_AUTOPILOT_API_URL"))
-    api_token_set = bool(os.environ.get("APPLICATION_AUTOPILOT_API_TOKEN"))
-    api_host = urlsplit(os.environ.get("APPLICATION_AUTOPILOT_API_URL", "")).hostname or "Not configured"
+    ai_ready, ai_message = provider_status()
 
     stages = st.columns(3)
     with stages[0]:
@@ -2907,12 +3119,13 @@ def _infrastructure_tab(jobs: list[dict]) -> None:
             st.success("Ready" if path.exists() and evidence.get("available") else "Review local setup")
     with stages[1]:
         with st.container(border=True):
-            st.markdown("#### 2 · Optional cloud copy")
-            cloud_configured = api_url_set and api_token_set
-            st.markdown(f'<div class="autopilot-card-title">{"Configured" if cloud_configured else "Optional · not configured"}</div>', unsafe_allow_html=True)
-            st.caption("Worker connection")
-            st.caption(api_host if api_url_set else "Cloudflare Worker and Supabase are only needed for remote copies of selected job records.")
-            st.success("Ready to check" if cloud_configured else "Local records are ready")
+            st.markdown("#### 2 · AI on this computer")
+            st.markdown(f'<div class="autopilot-card-title">{html_lib.escape(provider_label())}</div>', unsafe_allow_html=True)
+            st.caption(ai_message)
+            if ai_ready:
+                st.success("Ready")
+            else:
+                st.info("Optional · see Command center to set it up")
     with stages[2]:
         with st.container(border=True):
             st.markdown("#### 3 · Application tracker")
@@ -2930,13 +3143,11 @@ def _infrastructure_tab(jobs: list[dict]) -> None:
         {"Component": "SQLite job store", "State": "Ready" if path.exists() else "Not created", "Details": f".application-autopilot/jobs.sqlite3 · {db_size / 1024:.1f} KB · {len(active_jobs)} active jobs · {len(hidden_duplicates)} hidden duplicates · {source_count} sources"},
         {"Component": "Candidate profile", "State": "Found" if profile_path.exists() else "Missing", "Details": "Matching phrases stay on this computer"},
         {"Component": "Python runtime", "State": platform.python_version(), "Details": "Local dashboard and source collectors"},
-        {"Component": "Cloudflare Worker URL", "State": "Set" if api_url_set else "Optional · not set", "Details": api_host if api_url_set else "Only for optional cloud copies"},
-        {"Component": "Worker token", "State": "Set" if api_token_set else "Optional · not set", "Details": "Secret value is never displayed"},
         {"Component": "Reactive Resume read key", "State": "Set" if rx_key_set else "Not set", "Details": "Needed for built-in Apply now; read-only resume inventory access"},
         {"Component": "Reactive Resume application key", "State": "Set" if rx_write_key_set else "Not set", "Details": "Full access; needed to create or update Apply now tracker entries"},
-        {"Component": "Local activity history", "State": "Ready", "Details": f"{event_count} events stored in SQLite; not included in cloud sync"},
+        {"Component": "Local activity history", "State": "Ready", "Details": f"{event_count} events stored in SQLite on this computer"},
         ], hide_index=True, width="stretch")
-        st.caption("CV evidence and activity history stay on this computer. Only job records you explicitly select are sent to configured destinations.")
+        st.caption("CV evidence and activity history stay on this computer. Only job records you explicitly select are sent to Reactive Resume.")
 
     if not (rx_key_set and rx_write_key_set):
         with st.expander("Set up Reactive Resume for Apply now (optional)"):
@@ -2947,58 +3158,21 @@ def _infrastructure_tab(jobs: list[dict]) -> None:
             )
             st.warning("The Full access key also permits deletion in Reactive Resume. ApplyPath uses it for tracker operations and does not use it to delete, but the key still has that permission.")
 
-    st.markdown("### Check your cloud connection")
-    check_col, check_text = st.columns([1, 2.8], vertical_alignment="center")
-    if check_col.button("Run read-only check", type="primary", key="probe_cloud", disabled=not (api_url_set and api_token_set), width="stretch"):
-        with st.spinner("Checking the Worker and authenticated storage read…"):
-            status = check_cloud_status()
-        st.session_state["cloud_probe"] = status
-        outcome = "healthy" if status.get("worker_ok") and status.get("storage_ok") else "unavailable"
-        _log_event("Cloud health check", source="Cloudflare Worker", outcome=outcome, detail=status.get("message", ""))
-    with check_text:
-        st.caption("This checks Worker availability and reads a small cloud sample. It does not upload jobs or candidate data.")
-    if not (api_url_set and api_token_set):
-        st.info("Cloud sync is optional. Configure your own Cloudflare Worker URL and token in the private local `.env` only if you want remote copies of selected job records. Without them, the records stay on this computer.")
-    status = st.session_state.get("cloud_probe")
-    if status:
-        health_cards = st.columns(3)
-        health_cards[0].metric("Worker", "Online" if status.get("worker_ok") else "Unavailable", delta=f"HTTP {status.get('worker_http_status')}" if status.get("worker_http_status") else None)
-        health_cards[1].metric("Worker → Supabase", "Connected" if status.get("storage_ok") else "Unavailable", delta=f"HTTP {status.get('api_http_status')}" if status.get("api_http_status") else None)
-        health_cards[2].metric("Cloud sample", f"{status.get('sample_job_count')} job(s)" if status.get("storage_ok") else "Not read")
-        if status.get("message"):
-            st.warning(status["message"])
-        elif status.get("storage_ok"):
-            st.success("Authenticated read succeeded. No job descriptions or CV information were displayed by this check.")
-
     st.markdown("### Sync progress")
-    st.markdown('<div class="autopilot-section-note">Cloud copies are optional. If you configure them, select the job records to send; CV material and local activity stay here.</div>', unsafe_allow_html=True)
-    cloud_count = sum((job.get("integrations") or {}).get("supabase", {}).get("state") in {"synced", "already_exists"} for job in active_jobs)
+    st.markdown('<div class="autopilot-section-note">Every role is saved on this computer. Select the roles you want to track in Reactive Resume; CV material and local activity stay here.</div>', unsafe_allow_html=True)
     rx_count = sum((job.get("integrations") or {}).get("rxresume", {}).get("state") in {"synced", "already_exists"} for job in active_jobs)
-    waiting_count = sum(
-        (job.get("integrations") or {}).get("supabase", {}).get("state") not in {"synced", "already_exists"}
-        or (job.get("integrations") or {}).get("rxresume", {}).get("state") not in {"synced", "already_exists"}
-        for job in active_jobs
-    )
-    queue_metrics = st.columns(3)
+    queue_metrics = st.columns(2)
     for column, label, number, note in (
         (queue_metrics[0], "Local inventory", len(active_jobs), "Saved on this computer"),
-        (queue_metrics[1], "In Supabase", cloud_count, f"{max(0, len(active_jobs) - cloud_count)} waiting"),
-        (queue_metrics[2], "In RxResume", rx_count, f"{waiting_count} record(s) still need a destination"),
+        (queue_metrics[1], "In RxResume", rx_count, f"{max(0, len(active_jobs) - rx_count)} not tracked there yet"),
     ):
         with column:
             with st.container(border=True):
                 st.metric(label, number)
                 st.caption(note)
     if len(active_jobs):
-        st.progress(min(1.0, cloud_count / len(active_jobs)), text=f"{cloud_count} of {len(active_jobs)} active roles in Supabase · {rx_count} in RxResume")
-    st.caption("Choose selected postings below. Supabase storage happens first; RxResume tracking unlocks after cloud sync succeeds.")
-    select_a, select_b = st.columns(2)
-    if select_a.button("Select jobs missing from cloud", key="infra_select_cloud_missing"):
-        _set_selection(
-            [job for job in active_jobs if (job.get("integrations") or {}).get("supabase", {}).get("state") not in {"synced", "already_exists"}],
-            True,
-        )
-    if select_b.button("Select jobs missing from RxResume", key="infra_select_rx_missing"):
+        st.progress(min(1.0, rx_count / len(active_jobs)), text=f"{rx_count} of {len(active_jobs)} active roles in RxResume")
+    if st.button("Select jobs missing from RxResume", key="infra_select_rx_missing"):
         _set_selection(
             [job for job in active_jobs if (job.get("integrations") or {}).get("rxresume", {}).get("state") not in {"synced", "already_exists"}],
             True,
@@ -3575,6 +3749,33 @@ def _preview_job(job: dict) -> dict:
     return job
 
 
+def _early_reapply_prompt(job: dict, namespace: str) -> None:
+    """Applied less than six months ago: say so, and let you apply again anyway after you confirm."""
+    latest_applied = str(job.get("latest_applied_on") or "")
+    if not latest_applied:
+        return
+    if job.get("early_reapply_confirmed"):
+        st.info(f"You confirmed applying again although you applied on {latest_applied}. Go ahead; record the new application when you have sent it.")
+        return
+    if job.get("reapplication_open"):
+        return
+    st.warning(f"You applied to this role on {latest_applied}. The usual waiting time for the same employer, title and location ends on "
+               f"{job.get('reapply_after')}. Do you really want to apply again?")
+    confirm_early = st.checkbox(f"Yes, I really want to apply again now, although I applied on {latest_applied}",
+                                key=_stable_widget_key(f"{namespace}_early_reapply_ok", str(job["id"])))
+    if st.button("Allow applying again", key=_stable_widget_key(f"{namespace}_early_reapply", str(job["id"])),
+                 disabled=not confirm_early, type="primary",
+                 help="Unlocks this role for one more application: Mark as applied, the Application desk and the Terminal run accept it."):
+        connection = connect()
+        try:
+            with connection:
+                allow_early_reapply(connection, int(job["id"]))
+        finally:
+            connection.close()
+        st.toast("You can apply to this role again.")
+        st.rerun()
+
+
 def _job_visual_status(job: dict) -> dict | None:
     """Choose one accessible card tint. A star comes first (light orange), then recent application age, then duplication."""
     base = _job_visual_status_base(job)
@@ -3683,12 +3884,11 @@ def _render_job_card(job: dict, evidence: dict | None = None, *, namespace: str 
                 badges.append("Possible duplicate")
             source_names = job.get("source_names") or [job.get("source") or "Manual"]
             badges.extend(str(value) for value in source_names if value)
-            for integration in ("supabase", "rxresume"):
-                state = (job.get("integrations") or {}).get(integration, {}).get("state")
-                if state in {"synced", "already_exists"}:
-                    badges.append("Cloud saved" if integration == "supabase" else "RxResume saved")
-                elif state == "failed":
-                    badges.append("Cloud sync needs attention" if integration == "supabase" else "RxResume sync needs attention")
+            rx_state = (job.get("integrations") or {}).get("rxresume", {}).get("state")
+            if rx_state in {"synced", "already_exists"}:
+                badges.append("RxResume saved")
+            elif rx_state == "failed":
+                badges.append("RxResume sync needs attention")
             st.markdown("".join(f'<span class="autopilot-chip">{html_lib.escape(item)}</span>' for item in dict.fromkeys(badges)), unsafe_allow_html=True)
             if not compact and str(job.get("status") or "discovered") not in {"rejected", "not_interested", "closed"}:
                 try:
@@ -3725,16 +3925,23 @@ def _render_job_card(job: dict, evidence: dict | None = None, *, namespace: str 
                         st.warning("Reactive Resume shows this role in an active hiring stage. It cannot be selected again until you close or resolve that application.")
                     elif application_match.get("date_unknown"):
                         st.warning("This role appears in your applications, but RxResume has no application date. It is held out of the pipeline until you review it.")
+                    elif application_match.get("kind") == "applied" and application_match.get("within_window"):
+                        st.warning(f"You applied to this role on {application_match.get('application_date')}. The usual waiting time ends on "
+                                   f"{application_match.get('reapply_after')}. Do you really want to apply again?")
+                        st.button("Yes, I want to apply again", key=f"reapply_ok_{key}", type="primary",
+                                  on_click=_confirm_discovery_reapply, args=(job,),
+                                  help="Unlocks this card: select it and add it to the pipeline, shortlist or Application desk as usual.")
                     else:
-                        st.warning("This role is already in your tracker or is still within the six-month reapplication window. It is shown for reference and cannot be selected from Discovery.")
+                        st.warning("This role is already in your tracker. It is shown for reference and cannot be selected from Discovery.")
+                elif application_match.get("reapply_confirmed"):
+                    st.info(f"You chose to apply again although you applied on {application_match.get('application_date')}. Select the card and add it as usual.")
                 elif application_match.get("kind") == "applied":
                     st.success(f"The six-month reapplication window is open. Previous application: {application_match.get('application_date')}.")
                 else:
                     st.info("This looks like a similar role already in your tracker. Review the existing card before adding another copy.")
-            for integration, label in (("supabase", "Cloud sync"), ("rxresume", "RxResume sync")):
-                sync = (job.get("integrations") or {}).get(integration, {})
-                if sync.get("state") == "failed" and sync.get("detail"):
-                    st.caption(f"{label}: {sync['detail']}")
+            sync = (job.get("integrations") or {}).get("rxresume", {})
+            if sync.get("state") == "failed" and sync.get("detail"):
+                st.caption(f"RxResume sync: {sync['detail']}")
 
             if not str(job.get("url") or "").strip():
                 st.warning("Historical tracker record only. The original employer posting URL was not included in Reactive Resume; attach a real link from Applications & insights before opening or syncing this role.")
@@ -3796,8 +4003,8 @@ def _render_job_card(job: dict, evidence: dict | None = None, *, namespace: str 
                 with (st.popover("Application history & six-month reapply window", width="stretch") if nested
                       else st.expander("Application history & six-month reapply window")):
                     latest_applied = str(job.get("latest_applied_on") or "")
-                    if latest_applied and not job.get("reapplication_open"):
-                        st.warning(f"Applied on {latest_applied}. You can record another application for this same employer, title, and location from {job.get('reapply_after')}.")
+                    if latest_applied and not job.get("reapplication_open") or job.get("early_reapply_confirmed"):
+                        _early_reapply_prompt(job, namespace)
                     elif latest_applied:
                         st.success(f"The six-month reapplication window is open. Last application: {latest_applied}.")
                     if job.get("application_history"):
@@ -3826,7 +4033,7 @@ def _render_job_card(job: dict, evidence: dict | None = None, *, namespace: str 
                             reapply_after = str(job.get("reapply_after") or "")
                             if not user_confirmed:
                                 st.error("Confirm that you submitted it on the employer’s website before saving.")
-                            elif reapply_after and applied_on.isoformat() < reapply_after:
+                            elif reapply_after and applied_on.isoformat() < reapply_after and not job.get("early_reapply_confirmed"):
                                 st.error(f"This posting is within the six-month reapply window. The next eligible date is {reapply_after}.")
                             else:
                                 connection = connect()
@@ -3894,7 +4101,7 @@ def _render_hidden_duplicate_list(jobs: list[dict], namespace: str) -> None:
                         connection.close()
                     st.rerun()
                 delete_confirm_key = _stable_widget_key(f"{namespace}_confirm_delete_hidden_duplicate", str(job["id"]))
-                delete_confirm = delete_col.checkbox("Confirm", key=delete_confirm_key, help="Delete this local job and its local application history; remote RxResume and Supabase records remain untouched.")
+                delete_confirm = delete_col.checkbox("Confirm", key=delete_confirm_key, help="Delete this local job and its local application history; remote RxResume records remain untouched.")
                 if delete_col.button(
                     "Delete local",
                     key=_stable_widget_key(f"{namespace}_delete_hidden_duplicate", str(job["id"])),
@@ -4015,7 +4222,7 @@ def _render_integration_actions(selected_jobs: list[dict], namespace: str) -> No
             st.rerun()
 
     if st.button(f"🅿️ Save {len(selected_jobs)} for later", key=f"{namespace}_save_for_later", width="stretch",
-                 help="Takes them out of every working list without deciding; they wait under Find → Saved for later."):
+                 help="Takes them out of every working list without deciding; they wait under Discover jobs → Saved for later."):
         applied = [job for job in selected_jobs if job.get("status") in APPLIED_STAGES]
         keep = [int(job["id"]) for job in selected_jobs if job not in applied]
         added = saved_for_later.park(keep, reason=f"Batch · {namespace}")
@@ -4043,58 +4250,17 @@ def _render_integration_actions(selected_jobs: list[dict], namespace: str) -> No
         st.success(f"Marked {len(selected_jobs)} role(s) as not interested in the local pipeline.")
         st.rerun()
 
-    cloud_col, rx_col = st.columns(2)
+    rx_col = st.container()
     missing_url_count = sum(not str(job.get("url") or "").strip() for job in selected_jobs)
     already_imported_in_rxresume = any(
         str(((job.get("integrations") or {}).get("rxresume") or {}).get("detail") or "").startswith("Imported from Reactive Resume")
         for job in selected_jobs
     )
-    cloud_confirm = cloud_col.checkbox(
-        f"Send these {len(selected_jobs)} job records and source details to the private Supabase database",
-        key=f"{namespace}_confirm_cloud",
-        disabled=bool(missing_url_count),
-    )
-    if missing_url_count:
-        cloud_col.info(f"{missing_url_count} selected record(s) have no original posting link. They can be managed locally, but cannot be synced to Supabase or Reactive Resume until you attach a real URL.")
-    if cloud_col.button(
-        "Save selected jobs to cloud",
-        type="primary",
-        disabled=not cloud_confirm or bool(missing_url_count),
-        key=f"{namespace}_sync_cloud",
-        width="stretch",
-    ):
-        try:
-            result = sync_local_jobs(job_ids=selected_ids)
-            connection = connect()
-            try:
-                with connection:
-                    for job_id in selected_ids:
-                        set_integration_sync(connection, "supabase", job_id, "synced")
-                    log_activity(connection, "Selected jobs synced to Supabase", source="Cloudflare Worker", outcome="completed", result_count=result["jobs_synced"])
-            finally:
-                connection.close()
-            st.success(f"Saved {result['jobs_synced']} job(s) and {result['sources_synced']} source records to your private cloud database.")
-            st.rerun()
-        except CloudSyncError as exc:
-            connection = connect()
-            try:
-                with connection:
-                    for job_id in selected_ids:
-                        set_integration_sync(connection, "supabase", job_id, "failed", detail=str(exc))
-                    log_activity(connection, "Selected cloud sync", source="Cloudflare Worker", outcome="failed", result_count=0, detail=str(exc))
-            finally:
-                connection.close()
-            st.error(str(exc))
-
     has_rx_write_key = bool(os.environ.get("RXRESUME_WRITE_API_KEY", "").strip())
-    selected_in_cloud = all(
-        (job.get("integrations") or {}).get("supabase", {}).get("state") in {"synced", "already_exists"}
-        for job in selected_jobs
-    )
     rx_confirm = rx_col.checkbox(
-        f"Create or link {len(selected_jobs)} Saved entries after cloud storage",
+        f"Create or link {len(selected_jobs)} Saved entries in Reactive Resume",
         key=f"{namespace}_confirm_rxresume",
-        disabled=not has_rx_write_key or not selected_in_cloud or bool(missing_url_count) or already_imported_in_rxresume,
+        disabled=not has_rx_write_key or bool(missing_url_count) or already_imported_in_rxresume,
     )
     if not has_rx_write_key:
         rx_col.info("Add a separate Full access key to local .env, then restart this dashboard. The integration only reads and creates Saved entries.")
@@ -4102,11 +4268,9 @@ def _render_integration_actions(selected_jobs: list[dict], namespace: str) -> No
         rx_col.info("Attach a real employer posting link before syncing these records.")
     elif already_imported_in_rxresume:
         rx_col.info("These records already come from Reactive Resume. They are kept as imported history and will not be created again as new Saved entries.")
-    elif not selected_in_cloud:
-        rx_col.info("Save these selected jobs to Supabase first. Reactive Resume sync unlocks after cloud storage succeeds.")
     if rx_col.button(
         "Sync selected jobs to RxResume",
-        disabled=not has_rx_write_key or not selected_in_cloud or not rx_confirm or bool(missing_url_count) or already_imported_in_rxresume,
+        disabled=not has_rx_write_key or not rx_confirm or bool(missing_url_count) or already_imported_in_rxresume,
         key=f"{namespace}_sync_rxresume",
         width="stretch",
     ):
@@ -4149,7 +4313,7 @@ def _render_integration_actions(selected_jobs: list[dict], namespace: str) -> No
 
     if namespace in {"pipeline", "pipeline_history"}:
         with st.expander("Permanently delete selected local job records"):
-            st.warning("This removes the selected postings and their local source and application history. It does not delete anything from Reactive Resume or Supabase.")
+            st.warning("This removes the selected postings and their local source and application history. It does not delete anything from Reactive Resume.")
             delete_confirm = st.checkbox(
                 f"I understand this will delete {len(selected_jobs)} selected local record(s)",
                 key=f"{namespace}_confirm_delete",
@@ -4323,6 +4487,98 @@ def _run_python_scan(
     return list(merged.values())
 
 
+def _rxresume_news_sync() -> dict:
+    """Bring Reactive Resume into ApplyPath: import roles added there (e.g. on your phone) and apply stage changes."""
+    from application_autopilot import tracker_pull
+
+    news: dict = {"new": [], "rejected": [], "other": [], "unlinked": 0, "error": ""}
+    snapshot = get_rxresume_application_snapshot(force_refresh=True)
+    if snapshot.get("error"):
+        error = str(snapshot["error"])
+        if "HTTP 401" in error or "HTTP 403" in error:
+            error = ("Reactive Resume did not accept your API key (it may have expired, been deleted, or lack access to Applications). "
+                     "In Reactive Resume open Settings → Developer → API keys, create a new key, replace RXRESUME_API_KEY in the .env file "
+                     "in the ApplyPath folder and restart ApplyPath. If reading still fails, also add a Full access key named "
+                     "`ApplyPath job tracking` as RXRESUME_WRITE_API_KEY: ApplyPath then uses it to read your Applications.")
+        news["error"] = error
+        return news
+    data_dir = database_path().parent
+    known_ids = imported_application_ids(data_dir)
+    connection = connect()
+    try:
+        local_urls = {str(row[0]) for row in connection.execute("SELECT canonical_url FROM jobs")}
+    finally:
+        connection.close()
+    to_import, brand_new = [], []
+    for item in snapshot.get("applications", []):
+        if str(item.get("id") or "") in known_ids:
+            continue
+        try:
+            canonical = canonicalize_url(str(item.get("sourceUrl") or "").strip())
+        except ValueError:
+            news["unlinked"] += 1
+            continue
+        to_import.append(item)
+        if canonical not in local_urls:
+            brand_new.append(item)
+    if to_import:
+        import_linked_applications(to_import, data_dir)
+    news["new"] = [{"title": str(item.get("role") or "Role not listed"), "company": str(item.get("company") or ""),
+                    "stage": str(item.get("status") or "")} for item in brand_new]
+    outcome = tracker_pull.pull()
+    if not outcome.get("ok"):
+        news["error"] = str(outcome.get("error") or "")
+    for change in outcome.get("changes", []):
+        target = news["rejected"] if str(change.get("change", "")).startswith("Rejected") else news["other"]
+        target.append(change)
+    _log_event("Synced with Reactive Resume", source="Reactive Resume", outcome="failed" if news["error"] else "completed",
+               result_count=len(news["new"]) + len(news["rejected"]) + len(news["other"]))
+    return news
+
+
+def _rxresume_phone_sync_panel() -> None:
+    """Discover jobs: one button that brings in what you changed in Reactive Resume (e.g. on your phone)."""
+    with st.container(border=True):
+        if not (os.environ.get("RXRESUME_API_KEY") or os.environ.get("RXRESUME_WRITE_API_KEY")):
+            st.markdown("#### 📱 Sync with Reactive Resume")
+            st.caption("Updated your applications on your phone? With a free Reactive Resume account you can mark new applications and "
+                       "rejections on the go and bring them in here with one click. Set it up from the Command center.")
+            st.link_button("Create a free Reactive Resume account", "https://rxresu.me")
+            return
+        title_col, button_col = st.columns([3, 1], vertical_alignment="center")
+        title_col.markdown("#### 📱 Sync with Reactive Resume")
+        title_col.caption("Brings in roles you added in Reactive Resume (for example on your phone) and the stages you changed there: "
+                          "rejections, interviews, offers. Reads only; nothing in Reactive Resume is changed.")
+        if button_col.button("🔄 Sync now", type="primary", key="discover_rx_sync", width="stretch"):
+            with st.spinner("Reading Reactive Resume…"):
+                st.session_state["discover_rx_news"] = _rxresume_news_sync()
+            st.rerun()
+        news = st.session_state.get("discover_rx_news")
+        if not news:
+            return
+        if news["error"]:
+            st.error("Sync did not finish: " + news["error"])
+        if not (news["new"] or news["rejected"] or news["other"]) and not news["error"]:
+            st.success("You are up to date. Nothing new in Reactive Resume since the last sync.")
+        if news["new"]:
+            st.markdown(f"**🆕 {len(news['new'])} new role(s) from Reactive Resume**")
+            for item in news["new"]:
+                st.markdown(f"- 🆕 **{html_lib.escape(item['title'])}** · {html_lib.escape(item['company'])}"
+                            + (f" · {html_lib.escape(item['stage'])}" if item["stage"] else ""))
+        if news["rejected"]:
+            st.markdown(f"**🟥 {len(news['rejected'])} rejection(s)**")
+            for item in news["rejected"]:
+                st.markdown(f"- 🟥 **{html_lib.escape(str(item.get('title') or ''))}** · {html_lib.escape(str(item.get('company') or ''))}")
+        if news["other"]:
+            st.markdown(f"**🔄 {len(news['other'])} other update(s)**")
+            for item in news["other"]:
+                st.markdown(f"- {html_lib.escape(str(item.get('title') or ''))} · {html_lib.escape(str(item.get('company') or ''))}: "
+                            f"{html_lib.escape(str(item.get('change') or ''))}")
+        if news["unlinked"]:
+            st.caption(f"{news['unlinked']} Reactive Resume entr(ies) have no posting link, so they were not imported automatically. "
+                       "Add them from Applications & insights.")
+
+
 def _save_places(place_values: list[str]) -> None:
     """Saved as IDs (or the name of a custom place); the first one also fills the older preferred_location."""
     places = resolve_selected_places(place_values)
@@ -4339,12 +4595,13 @@ def _save_place_radius(place_id: str, radius_key: str) -> None:
     _save_setting_changes(place_radii_km={**radii, place_id: int(st.session_state.get(radius_key) or 0)})
 
 
-def _on_role_families_change() -> None:
-    """Families add their phrases to the search, and removing one takes away the phrases only it added."""
+def _apply_family_selection(previous_families: list[str], selected_families: list[str], old_terms: set[str]) -> None:
+    """Add the titles of newly chosen families to the search phrases and drop those of families taken away.
+
+    Saves on top of the latest settings file, and only when the user acted (on_change or a button), so an old
+    tab reconnecting with old values can't undo choices made elsewhere.
+    """
     settings = _load_local_settings()
-    previous_families = list(settings.get("selected_role_families", []))
-    selected_families = list(st.session_state.get("discovery_role_families") or [])
-    old_terms = set(family_terms(previous_families))
     new_terms = set(family_terms(selected_families))
     saved_terms = settings.get("selected_search_phrases")
     if not isinstance(saved_terms, list):
@@ -4356,7 +4613,7 @@ def _on_role_families_change() -> None:
     for removed in old_terms - new_terms:
         if removed.casefold() not in base_terms and removed.casefold() not in retained_family_terms:
             selected_terms_casefold.discard(removed.casefold())
-    settings["selected_role_families"] = selected_families
+    settings["selected_role_families"] = list(selected_families)
     _save_local_settings(settings)  # _search_keywords() reads the families from the file
     phrases = [
         item for item in dict.fromkeys([*_search_keywords(), *family_terms(selected_families)])
@@ -4367,7 +4624,73 @@ def _on_role_families_change() -> None:
         st.session_state[_stable_widget_key("scan_term", term.casefold())] = True
 
 
-def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
+def _on_role_families_change() -> None:
+    previous_families = list(_load_local_settings().get("selected_role_families", []))
+    selected_families = list(st.session_state.get("discovery_role_families") or [])
+    _apply_family_selection(previous_families, selected_families, set(family_terms(previous_families)))
+
+
+def _role_families_editor(settings: dict) -> None:
+    """Discover jobs: choose job families, write your own, and remove the ones you do not need."""
+    from application_autopilot.search_preferences import add_custom_family, hidden_builtin_families, remove_family, restore_builtin_families
+
+    families = load_role_families()
+    family_by_id = {str(item["id"]): item for item in families}
+    previous_families = [item for item in settings.get("selected_role_families", []) if item in family_by_id]
+    label = f"👥 Job families · {len(previous_families)} in your search" if previous_families else "👥 Job families · pick the kinds of roles you want"
+    with st.expander(label, expanded=False):
+        st.caption("A **job family** is a group of job titles that describe the same kind of work, in several languages. "
+                   "Pick one and all its titles are added to your search, so you don't have to type every variant yourself. "
+                   "For example *Data Analytics* covers Data Analyst, Reporting Analyst, Datenanalyst and Analyste de données.")
+        st.multiselect(  # saved by _on_role_families_change
+            "Job families in my search",
+            options=list(family_by_id),
+            default=previous_families,
+            format_func=lambda family_id: str(family_by_id[family_id].get("name") or family_id),
+            key="discovery_role_families",
+            on_change=_on_role_families_change,
+            placeholder="Choose one or more job families",
+        )
+        st.markdown("**Your job families** · press ✕ to remove one")
+        for family in families:
+            family_id = str(family["id"])
+            name_col, remove_col = st.columns([0.93, 0.07], vertical_alignment="center")
+            name_col.markdown(
+                f"**{html_lib.escape(str(family.get('name') or family_id))}**" + (" · *yours*" if family.get("custom") else "")
+                + (f" — {html_lib.escape(str(family.get('description')))}" if family.get("description") else "")
+                + f"<br><span class='autopilot-card-meta'>{html_lib.escape(', '.join(family.get('terms', [])[:14]))}"
+                + (" …" if len(family.get("terms", [])) > 14 else "") + "</span>",
+                unsafe_allow_html=True,
+            )
+            if remove_col.button("✕", key=f"family_remove_{family_id}", help=f"Remove {family.get('name')}"):
+                old_terms = set(family_terms(previous_families))
+                remove_family(family_id)
+                st.session_state.pop("discovery_role_families", None)
+                _apply_family_selection(previous_families, [item for item in previous_families if item != family_id], old_terms)
+                st.rerun()
+        hidden = hidden_builtin_families()
+        if hidden and st.button(f"↩️ Bring back {len(hidden)} removed built-in famil{'y' if len(hidden) == 1 else 'ies'}", key="family_restore"):
+            restore_builtin_families()
+            st.rerun()
+        st.markdown("**Create your own job family**")
+        with st.form("family_create_form", clear_on_submit=True):
+            name = st.text_input("Family name", placeholder="e.g. Product Management")
+            titles = st.text_area("Job titles, one per line or separated by commas", height=90,
+                                  placeholder="Product Manager, Product Owner\nProduktmanager")
+            add = st.form_submit_button("Save family and add it to my search", type="primary")
+        if add:
+            try:
+                family_id = add_custom_family(name, parse_question_phrasings(titles) or [item for item in titles.split(",")])
+            except ValueError as exc:
+                st.error(str(exc))
+            else:
+                old_terms = set(family_terms(previous_families))
+                st.session_state.pop("discovery_role_families", None)
+                _apply_family_selection(previous_families, [*previous_families, family_id], old_terms)
+                st.rerun()
+
+
+def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict], later_entries: dict[str, dict] | None = None) -> None:
     st.markdown(
         '<div class="autopilot-hero"><div class="autopilot-kicker">Python job collection</div>'
         '<h1>Discover the roles worth your time</h1>'
@@ -4375,25 +4698,15 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
         unsafe_allow_html=True,
     )
     st.caption("A public search sends the selected phrases and location to the source you choose. Searches run only when you start them.")
+    _rxresume_phone_sync_panel()
+    later_entries = saved_for_later.load() if later_entries is None else later_entries
+    later_due = len(saved_for_later.due(later_entries))
+    with st.expander(f"🅿️ Saved for later · {len(later_entries)} role(s)" + (f" · ⏰ {later_due} reminder(s) due" if later_due else ""),
+                     expanded=bool(st.session_state.pop("open_saved_for_later", False))):
+        _saved_for_later_tab(local_jobs, later_entries)
     settings = _load_local_settings()
-    families = load_role_families()
-    if families:
-        family_by_id = {str(item["id"]): item for item in families}
-        previous_families = [item for item in settings.get("selected_role_families", []) if item in family_by_id]
-        with st.expander("Add role title families", expanded=False):
-            selected_families = st.multiselect(
-                "Role families to include",
-                options=list(family_by_id),
-                default=previous_families,
-                format_func=lambda family_id: str(family_by_id[family_id].get("name") or family_id),
-                key="discovery_role_families",
-                on_change=_on_role_families_change,
-                help="Families add role phrases in several languages. Edit data/role_families.json to contribute another family.",
-            )
-            for family_id in selected_families:
-                family = family_by_id[family_id]
-                st.caption(f"{family.get('name')}: " + ", ".join(family.get("terms", [])))
-        settings = _load_local_settings()  # the callback may have just saved new families and phrases
+    _role_families_editor(settings)
+    settings = _load_local_settings()  # the job family callback may have just saved new families and phrases
     terms = _search_keywords()
     evidence = load_candidate_evidence(PROJECT_ROOT)
     skill_learning = _load_skill_learning()
@@ -4703,7 +5016,7 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
             f"Show {len(excluded_results)} roles matching excluded job types",
             value=False,
             key="discovery_show_excluded_job_types",
-            help="Excluded roles are normally hidden in Discover jobs and are marked vetoed in Rank & triage.",
+            help="Excluded roles are normally hidden in Discover jobs and are marked vetoed in Rank & shortlist.",
         )
         if show_excluded:
             st.info("Showing roles with excluded title terms: " + ", ".join(excluded_counts))
@@ -4742,13 +5055,13 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
             action_cols = st.columns([1, 1, 1.1, 1.3])
             if action_cols[2].button(f"🅿️ Save {len(selected)} for later", key="scan_save_for_later",
                                      help="Keeps these postings in your local database but out of this overview and out of the pipeline. "
-                                          "Find them under Find → Saved for later when you want to decide."):
+                                          "Find them under Discover jobs → Saved for later when you want to decide."):
                 try:
                     saved_ids = _save_search_records(selected, st.session_state.get("python_scan_query", ""), region, "discovered")
                     saved_for_later.park(saved_ids, reason="Discover · Python scan")
                     gone = {str(item.get("url") or item.get("source_key")) for item in selected}
                     st.session_state["python_scan_results"] = [item for item in results if str(item.get("url") or item.get("source_key")) not in gone]
-                    st.success(f"Saved {len(saved_ids)} posting(s) for later. They are out of this overview; open Find → Saved for later to decide.")
+                    st.success(f"Saved {len(saved_ids)} posting(s) for later. They are out of this overview; open Discover jobs → Saved for later to decide.")
                     st.rerun()
                 except (SourceError, ValueError) as exc:
                     st.error(f"Could not save the selected postings: {exc}")
@@ -4785,8 +5098,15 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
         st.caption("Paste or type links to public employer postings into the table. AI extraction supports HTML pages and PDFs with selectable text. Python checks robots.txt, blocks private network addresses, and does not sign in or scrape Google result pages. After your consent, the selected AI provider extracts job fields from the page text; results appear as selectable discovery cards and are not saved until you choose Add to pipeline or Shortlist.")
         st.markdown("### Add several job links")
         initial_link_rows = [{"Posting URL": ""} for _ in range(5)]
+        # The table's starting data must stay the same while you edit: when it changes between reruns, Streamlit
+        # rebuilds the table and the link you just pasted disappears. So it changes only when the table is built
+        # fresh (first visit, or coming back from another page), and then starts from the links you had.
+        if "ai_job_link_table_editor" not in st.session_state or "ai_job_link_table_base" not in st.session_state:
+            saved_rows = [row for row in st.session_state.get("ai_job_link_table_rows", []) or []
+                          if isinstance(row, dict) and str(row.get("Posting URL") or "").strip()]
+            st.session_state["ai_job_link_table_base"] = (saved_rows + initial_link_rows)[:max(5, len(saved_rows) + 2)]
         edited_link_table = st.data_editor(
-            initial_link_rows,
+            st.session_state["ai_job_link_table_base"],
             key="ai_job_link_table_editor",
             num_rows="dynamic",
             hide_index=True,
@@ -4805,6 +5125,7 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
             link_rows = edited_link_table
         else:
             link_rows = initial_link_rows
+        st.session_state["ai_job_link_table_rows"] = link_rows
         batch_urls = list(dict.fromkeys(
             str(row.get("Posting URL") or "").strip()
             for row in link_rows
@@ -5089,13 +5410,8 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict]) -> None:
         platform_columns[index % 3].link_button(f"{platform.get('name', 'Job board')} ↗", search_url, width="stretch")
 
 
-def _match_cards_tab(jobs: list[dict], hidden_duplicates: list[dict] | None = None) -> None:
-    st.markdown(
-        '<div class="autopilot-hero"><div class="autopilot-kicker">Evidence-based review</div>'
-        '<h1>Match, compare, and shortlist</h1>'
-        '<p>See which terms each posting shares with your CV, then select several cards and move them together.</p></div>',
-        unsafe_allow_html=True,
-    )
+def _match_cards_view(jobs: list[dict], hidden_duplicates: list[dict] | None = None) -> None:
+    """Rank & shortlist → Cards: each role with the terms it shares with your CV; select several and act on them."""
     evidence = load_candidate_evidence(PROJECT_ROOT)
     if evidence.get("available"):
         st.caption(f"Using local evidence from {evidence.get('document_name', 'your selected master CV')}. Your CV text stays on this computer.")
@@ -5103,27 +5419,14 @@ def _match_cards_tab(jobs: list[dict], hidden_duplicates: list[dict] | None = No
         st.warning(evidence.get("reason", "Candidate evidence is unavailable. You can still organize jobs."))
     history_without_url = sum(not str(job.get("url") or "").strip() for job in jobs)
     if history_without_url:
-        st.caption(f"{history_without_url} imported historical tracker record(s) without URLs are kept in Pipeline history and omitted from job matching.")
-    matchable_jobs = [
-        job for job in jobs
-        if str(job.get("url") or "").strip() and job.get("status") not in {"rejected", "not_interested", "closed"}
-    ]
-    query = st.text_input("Search saved roles", placeholder="Company, title, location or skill", key="match_card_query").casefold().strip()
-    filtered = [
-        job for job in matchable_jobs
-        if not query or query in " ".join(str(job.get(field) or "") for field in ("company", "title", "location", "description_text")).casefold()
-    ]
-    metrics = st.columns(4)
-    metrics[0].metric("Visible roles", len(filtered))
-    metrics[1].metric("Shortlisted", sum(job.get("status") == "shortlisted" for job in filtered))
-    metrics[2].metric("Preparing", sum(job.get("status") in {"preparing", "ready_for_review"} for job in filtered))
-    metrics[3].metric("Shared terms", sum(bool(_match_summary(job, evidence).get("matched_search_terms")) for job in filtered), help="Configured search phrases also found in your selected CV")
+        st.caption(f"{history_without_url} imported historical tracker record(s) without URLs are kept on the Application desk board and left out of the cards.")
+    filtered = [job for job in jobs if str(job.get("url") or "").strip()]
     if not filtered:
-        st.info("No roles match this search. Use Discover jobs to collect postings.")
+        st.info("No roles match these filters. Use Discover jobs to collect postings.")
         _render_hidden_duplicate_list(hidden_duplicates or [], "match")
         return
     web_pages.select_all_box([_selection_key(job) for job in filtered], "match_select_all_box", f"Select all {len(filtered)} visible job cards")
-    st.caption("A phrase match is a review clue, not a fit score or eligibility decision.")
+    st.caption("✓ terms are in both the posting and your CV. A phrase match is a review clue, not a fit score or eligibility decision.")
     card_columns = st.columns(2)
     for index, job in enumerate(filtered):
         with card_columns[index % 2]:
@@ -5138,13 +5441,87 @@ def _match_cards_tab(jobs: list[dict], hidden_duplicates: list[dict] | None = No
     _render_hidden_duplicate_list(hidden_duplicates or [], "match")
 
 
-def _pipeline_board_tab(jobs: list[dict], hidden_duplicates: list[dict] | None = None) -> None:
-    st.markdown(
-        '<div class="autopilot-hero"><div class="autopilot-kicker">Your active search</div>'
-        '<h1>Move work through the pipeline</h1>'
-        '<p>Select job cards across lanes, then advance or move the whole batch with one click.</p></div>',
-        unsafe_allow_html=True,
+def _linkless_history_section(linkless_history: list[dict]) -> None:
+    """Old tracker records without the employer's link: review them, or acknowledge and archive them as rejected."""
+    from application_autopilot import history_archive
+    import pandas as pd
+
+    archived = history_archive.archived_ids()
+    open_records = [job for job in linkless_history if int(job["id"]) not in archived]
+    st.markdown(f"### 🗄️ Old records without a posting link · {len(open_records)}")
+    st.caption("These came from your Reactive Resume history without the employer's link, so they cannot be opened, applied to or synced. "
+               "Select them, confirm, and archive them: they are marked **Rejected** here (Reactive Resume is not changed), leave this list, "
+               "and stay in Job overview → Outcomes so the six-month reapplication check still knows them.")
+    if archived & {int(job["id"]) for job in linkless_history}:
+        st.caption(f"{len(archived & {int(job['id']) for job in linkless_history})} record(s) already archived.")
+    if not open_records:
+        st.success("Nothing left to archive.")
+        return
+    with st.expander(f"Review and archive {len(open_records)} record(s)", expanded=False):
+        rows = []
+        for job in open_records:
+            attempts = job.get("application_history") or []
+            rows.append({
+                "id": int(job["id"]),
+                "Select": False,
+                "Role": str(job.get("title") or "Role not listed"),
+                "Company": str(job.get("company") or "Company not listed"),
+                "Location": str(job.get("location") or ""),
+                "Stage": STATUS_LABELS.get(str(job.get("status") or ""), str(job.get("status") or "")),
+                "Applied": str((attempts[0].get("applied_on") if attempts else "") or "Not recorded"),
+            })
+        everything, version = web_pages.select_all_table_box("pipeline_linkless_select_all", f"Select all {len(rows)} records")
+        for row in rows:
+            row["Select"] = everything
+        history_edited = st.data_editor(
+            pd.DataFrame(rows).set_index("id"),
+            key=f"pipeline_linkless_history_editor_{version}",
+            hide_index=True,
+            width="stretch",
+            num_rows="fixed",
+            row_height=42,
+            column_order=["Select", "Role", "Company", "Location", "Stage", "Applied"],
+            column_config={
+                "Select": st.column_config.CheckboxColumn("Select"),
+                "Role": st.column_config.TextColumn("Role", disabled=True, width="large"),
+                "Company": st.column_config.TextColumn("Company", disabled=True, width="medium"),
+                "Location": st.column_config.TextColumn("Location", disabled=True),
+                "Stage": st.column_config.TextColumn("Stage", disabled=True),
+                "Applied": st.column_config.TextColumn("Applied", disabled=True),
+            },
+        )
+        chosen_ids = {int(job_id) for job_id, row in history_edited.iterrows() if bool(row.get("Select"))}
+        chosen = [job for job in open_records if int(job["id"]) in chosen_ids]
+        acknowledged = st.checkbox(
+            f"I understand these {len(chosen)} record(s) have no posting link. Archive them and mark them as rejected.",
+            key=f"pipeline_linkless_ack_{version}",
+            disabled=not chosen,
+        )
+        if st.button(f"🗄️ Archive {len(chosen)} record(s) as rejected", type="primary", disabled=not (chosen and acknowledged),
+                     key="pipeline_linkless_archive"):
+            count = history_archive.archive(chosen)
+            st.session_state["stage_move_notice"] = f"Archived {count} record(s) without a posting link and marked them as rejected."
+            st.rerun()
+        st.caption("Have the real link for one of them? Add it in Applications & insights instead; it then becomes a normal role.")
+
+
+def _application_desk_page(jobs: list[dict], hidden_duplicates: list[dict] | None = None) -> None:
+    """Apply → Application desk: the stage board and the one-role preparation in one place."""
+    _page_hero(
+        "Apply · from shortlist to submitted",
+        "Application desk",
+        "Everything you are applying to, in one place. Prepare & apply takes one role (or a batch for Claude Code), creates its CV "
+        "and letter from your own facts, and opens the employer's form for you to check and send. The Board tab gives the overview: "
+        "every role by stage, and you can move several together.",
     )
+    prepare_tab, board_tab = st.tabs(["📝 Prepare & apply", "🛤️ Board · overview of every role by stage"])
+    with prepare_tab:
+        _application_desk_tab(jobs)
+    with board_tab:
+        _pipeline_board_tab(jobs, hidden_duplicates)
+
+
+def _pipeline_board_tab(jobs: list[dict], hidden_duplicates: list[dict] | None = None) -> None:
     web_pages.rxresume_sync_bar(PROJECT_ROOT, "pipeline")
     query = st.text_input("Find a role", placeholder="Search company, title or location", key="pipeline_board_query").casefold().strip()
     filtered = [
@@ -5153,6 +5530,9 @@ def _pipeline_board_tab(jobs: list[dict], hidden_duplicates: list[dict] | None =
     ]
     linkless_history = [job for job in filtered if not str(job.get("url") or "").strip()]
     linked_jobs = [job for job in filtered if str(job.get("url") or "").strip()]
+    from application_autopilot.history_archive import archived_ids
+
+    linkless_open = [job for job in linkless_history if int(job["id"]) not in archived_ids()]
     counts = {status: sum(job.get("status") == status for job in filtered) for status in STATUSES}
     summary = st.columns(7)
     summary[0].metric("New", counts["discovered"])
@@ -5161,7 +5541,7 @@ def _pipeline_board_tab(jobs: list[dict], hidden_duplicates: list[dict] | None =
     summary[3].metric("Preparing", counts["preparing"] + counts["ready_for_review"])
     summary[4].metric("Applied", counts["submitted_verified"] + counts["submission_unknown"])
     summary[5].metric("Hiring process", counts["screening"] + counts["interview"] + counts["offer"])
-    summary[6].metric("History · no original link", len(linkless_history))
+    summary[6].metric("Old records · no link", len(linkless_open), help="Imported without the employer's link. Archive them at the bottom of this tab.")
     if not filtered:
         st.info("No saved roles yet. Start with Discover jobs.")
         _render_hidden_duplicate_list(hidden_duplicates or [], "pipeline")
@@ -5187,69 +5567,17 @@ def _pipeline_board_tab(jobs: list[dict], hidden_duplicates: list[dict] | None =
         _render_integration_actions(selected, "pipeline")
         st.caption("“Advance one step” moves New → Review → Shortlisted → Preparing → Ready for review. Applied and closed roles need deliberate handling.")
     if linkless_history:
-        st.markdown("### Historical RxResume records without original links")
-        st.caption("These roles are in your local pipeline with their tracker stages and dates. Select rows to change their local stage or delete them. A real posting URL is required before opening, applying, or syncing.")
-        import pandas as pd
-
-        with st.expander(f"Review {len(linkless_history)} linkless historical record(s)", expanded=False):
-            rows = []
-            for job in linkless_history:
-                attempts = job.get("application_history") or []
-                rows.append({
-                    "id": int(job["id"]),
-                    "Select": False,
-                    "Role": str(job.get("title") or "Role not listed"),
-                    "Company": str(job.get("company") or "Company not listed"),
-                    "Location": str(job.get("location") or ""),
-                    "Stage": STATUS_LABELS.get(str(job.get("status") or ""), str(job.get("status") or "")),
-                    "Applied": str((attempts[0].get("applied_on") if attempts else "") or "Not recorded"),
-                    "Posting link": "Original link unavailable",
-                })
-            everything, version = web_pages.select_all_table_box("pipeline_linkless_select_all", f"Select all {len(rows)} records")
-            for row in rows:
-                row["Select"] = everything
-            history_frame = pd.DataFrame(rows).set_index("id")
-            history_edited = st.data_editor(
-                history_frame,
-                key=f"pipeline_linkless_history_editor_{version}",
-                hide_index=True,
-                width="stretch",
-                num_rows="fixed",
-                row_height=42,
-                column_order=["Select", "Role", "Company", "Location", "Stage", "Applied", "Posting link"],
-                column_config={
-                    "Select": st.column_config.CheckboxColumn("Select"),
-                    "Role": st.column_config.TextColumn("Role", disabled=True, width="large"),
-                    "Company": st.column_config.TextColumn("Company", disabled=True, width="medium"),
-                    "Location": st.column_config.TextColumn("Location", disabled=True),
-                    "Stage": st.column_config.TextColumn("Stage", disabled=True),
-                    "Applied": st.column_config.TextColumn("Applied", disabled=True),
-                    "Posting link": st.column_config.TextColumn("Posting link", disabled=True),
-                },
-            )
-            selected_history_ids = [int(job_id) for job_id, row in history_edited.iterrows() if bool(row.get("Select"))]
-            selected_history = [job for job in linkless_history if int(job["id"]) in selected_history_ids]
-            if selected_history:
-                _render_integration_actions(selected_history, "pipeline_history")
-    st.divider()
-    st.markdown("### Application safety")
-    st.caption("To mark a role as applied, open Match & shortlist → the job card → Application history. Record it only after submitting on the employer’s site. A confirmation reference is optional; the app never submits applications.")
-    for job in filtered:
-        if job.get("status") in {"submitted_verified", "submission_unknown"}:
-            with st.expander(f"{job.get('title')} — {job.get('company')} · {STATUS_LABELS.get(job.get('status'), '')}"):
-                if str(job.get("url") or "").strip():
-                    st.link_button("Open employer posting ↗", job["url"])
-                else:
-                    st.caption("Original posting link unavailable; this is a historical tracker record.")
-                st.write("**Evidence reference:** " + (job.get("submission_evidence") or "Not recorded"))
-                for attempt in job.get("application_history", [])[:5]:
-                    st.caption(f"Applied {attempt['applied_on']}" + (f" · {attempt['evidence_reference']}" if attempt.get("evidence_reference") else ""))
+        _linkless_history_section(linkless_history)
+    st.caption("Record an application only after you sent it on the employer's site: open the job card → Application history. ApplyPath never submits for you.")
     _render_hidden_duplicate_list(hidden_duplicates or [], "pipeline")
 
 
+RX_RECENT_CLUSTER = "📱 From Reactive Resume · 7 days"
 JOB_OVERVIEW_CLUSTERS = (
     ("All positions", None),
+    (RX_RECENT_CLUSTER, set()),
     ("Discovery", {"discovered", "reviewing"}),
+    ("Saved for later", set()),
     ("Shortlist", {"shortlisted"}),
     ("Preparation", {"preparing", "ready_for_review"}),
     ("Saved in RxResume", {"rxresume_saved"}),
@@ -5285,14 +5613,28 @@ def _job_overview_tab(jobs: list[dict]) -> None:
     st.caption("The cluster tabs below are just views of the same inventory. Your pipeline stage and application history are kept on each row.")
     st.caption("Color key: ⭐🟧 starred (always on top) · 🟩 applied in the last 2 months · 🟥 applied 2 to <6 months ago · 🟨 possible duplicate · 🟦 in your pipeline and not yet applied. Stars come first, then recent application colors, then duplicate highlighting.")
 
+    parked_overview = saved_for_later.parked_ids()
+    recent_rx = recent_rxresume_imports()
+    if recent_rx:
+        st.info(f"📱 {len(recent_rx)} role(s) came in from Reactive Resume in the last 7 days. They are marked in the Imported column "
+                f"with the date and time, and listed together under “{RX_RECENT_CLUSTER}”.")
+
+    def in_cluster(job: dict, label: str, statuses: set | None) -> bool:
+        # a role saved for later sits only in "Saved for later" (and All positions), never in its old stage's list
+        parked = int(job["id"]) in parked_overview
+        if label == RX_RECENT_CLUSTER:  # an extra view: these roles also stay in their stage's list
+            return int(job["id"]) in recent_rx
+        if label == "Saved for later":
+            return parked
+        return statuses is None or (job.get("status") in statuses and not parked)
+
     cluster_tabs = st.tabs([
-        f"{label} · {sum(cluster is None or job.get('status') in cluster for job in visible)}"
+        f"{label} · {sum(in_cluster(job, label, cluster) for job in visible)}"
         for label, cluster in JOB_OVERVIEW_CLUSTERS
     ])
-    parked_overview = saved_for_later.parked_ids()
     for tab, (label, statuses) in zip(cluster_tabs, JOB_OVERVIEW_CLUSTERS):
         with tab:
-            cluster_jobs = [job for job in visible if statuses is None or job.get("status") in statuses]
+            cluster_jobs = [job for job in visible if in_cluster(job, label, statuses)]
             if not cluster_jobs:
                 st.info("No positions in this group yet.")
                 continue
@@ -5316,10 +5658,11 @@ def _job_overview_tab(jobs: list[dict]) -> None:
                     "Position": str(job.get("title") or "Role not listed"),
                     "Company": str(job.get("company") or "Company not listed"),
                     "Location": str(job.get("location") or ""),
-                    "Cluster": label if statuses is not None else _job_cluster_label(job),
+                    "Cluster": _job_cluster_label(job) if label == RX_RECENT_CLUSTER else label if statuses is not None else ("Saved for later" if int(job["id"]) in parked_overview else _job_cluster_label(job)),
                     "Current state": ("🅿️ Saved for later · " if int(job["id"]) in parked_overview else "")
                                      + STATUS_LABELS.get(str(job.get("status") or ""), str(job.get("status") or "Unknown")),
                     "Visual signal": f"{visual_status['symbol']} {visual_status['label']}" if visual_status else "",
+                    "Imported": ("📱 " + import_label(recent_rx[int(job["id"])]).removeprefix("Imported from ")) if int(job["id"]) in recent_rx else "",
                     "Updated": str(job.get("status_updated_at") or "")[:10],
                     "Last applied": str(job.get("latest_applied_on") or "Not recorded"),
                     "Listing": "Hidden duplicate" if job.get("duplicate_of_job_id") else "Current",
@@ -5337,7 +5680,7 @@ def _job_overview_tab(jobs: list[dict]) -> None:
                 width="stretch",
                 num_rows="fixed",
                 row_height=42,
-                column_order=["Select", "Score", "Position", "Company", "Location", "Cluster", "Current state", "Visual signal", "Updated", "Last applied", "Listing", "RxResume", "Posting"],
+                column_order=["Select", "Score", "Position", "Company", "Location", "Cluster", "Current state", "Imported", "Visual signal", "Updated", "Last applied", "Listing", "RxResume", "Posting"],
                 column_config={
                     "Select": st.column_config.CheckboxColumn("Select"),
                     "Score": st.column_config.ProgressColumn("Score", min_value=0, max_value=100, format="%d", width="small"),
@@ -5347,6 +5690,8 @@ def _job_overview_tab(jobs: list[dict]) -> None:
                     "Cluster": st.column_config.TextColumn("Cluster", disabled=True, width="small"),
                     "Current state": st.column_config.TextColumn("Current state", disabled=True, width="medium"),
                     "Visual signal": st.column_config.TextColumn("Color signal", disabled=True, width="large"),
+                    "Imported": st.column_config.TextColumn("Imported", disabled=True, width="medium",
+                                                            help="Roles brought in from Reactive Resume in the last 7 days, with the import date and time."),
                     "Updated": st.column_config.TextColumn("Updated", disabled=True, width="small"),
                     "Last applied": st.column_config.TextColumn("Last applied", disabled=True, width="small"),
                     "Listing": st.column_config.TextColumn("Listing", disabled=True, width="small"),
@@ -5413,17 +5758,14 @@ def _source_adapter_cards() -> None:
 
 
 def _application_desk_tab(jobs: list[dict]) -> None:
-    _page_hero(
-        "Application workspace · one role at a time",
-        "Prepare, review, then apply",
-        "Choose one shortlisted role. The Python helper opens the employer site in a visible browser, can open one clearly labelled Apply action after you confirm it, fills only confirmed contact details, uploads the PDFs you select, and waits for your final review before submission.",
-    )
+    st.caption("Choose one shortlisted role. ApplyPath opens the employer site in a visible browser, fills only your confirmed contact details, "
+               "uploads the PDFs you choose and waits for your final review. You press Submit yourself.")
     jobs = [job for job in jobs if job.get("status") not in {"rejected", "not_interested", "closed"}]
     data_dir = database_path().parent
     profile = load_application_profile(data_dir)
     profile_ready = bool(profile.get("email") and (profile.get("full_name") or (profile.get("first_name") and profile.get("last_name"))))
     if not jobs:
-        st.info("There are no active positions ready for application preparation. Rejected and closed roles remain visible in Job overview and Pipeline outcomes.")
+        st.info("There are no active positions ready for application preparation. Rejected and closed roles remain visible in Job overview and on the Application desk board (Outcomes).")
         # Contact details don't depend on a job: keep them editable before the first role is saved.
         with st.expander("Contact details for application forms · review, edit or add", expanded=not profile_ready):
             web_pages.contact_details_editor(data_dir)
@@ -5479,7 +5821,7 @@ def _application_desk_tab(jobs: list[dict]) -> None:
         horizontal=True,
         key="desk_mode",
     )
-    if desk_mode.startswith("Batch"):
+    if desk_mode.startswith("Claude Code batch"):
         web_pages.desk_batch(desk_ctx_batch, jobs)
         return
     st.markdown("### Choose one role to prepare")
@@ -5487,7 +5829,7 @@ def _application_desk_tab(jobs: list[dict]) -> None:
     if linkless_eligible:
         st.info(f"{len(linkless_eligible)} historical role(s) have no original posting URL. They are excluded here until a real employer link is attached in Applications & insights.")
     if not eligible:
-        st.info("Shortlist a role in Match & shortlist or move it to Prepare in Pipeline. It will appear here.")
+        st.info("Shortlist a role in Rank & shortlist or move it to Preparing on the Board tab. It will appear here.")
         st.button("Open your permanent answer library", on_click=_navigate, args=("Answer library",), key="application_desk_open_answer_library_empty")
         return
 
@@ -5524,6 +5866,7 @@ def _application_desk_tab(jobs: list[dict]) -> None:
     job = picked[0]
     job_id = int(job["id"])
     desk_ctx = SimpleNamespace(project_root=PROJECT_ROOT, search_keywords=_search_keywords)
+    _early_reapply_prompt(job, "desk")
     web_pages.desk_integrity_and_rank(desk_ctx, job)
     st.markdown("### Prepare with AI")
     st.caption("Generate a private job-specific brief first. The brief includes the posting and only your approved Answer library entries for this language. Any uncovered application question must be recorded for review before the application can proceed.")
@@ -5734,7 +6077,7 @@ def _application_desk_tab(jobs: list[dict]) -> None:
     st.markdown(f"**{html_lib.escape(str(job.get('title') or 'Untitled role'))}** at **{html_lib.escape(str(job.get('company') or 'Company not listed'))}**")
     if not os.environ.get("RXRESUME_API_KEY") or not os.environ.get("RXRESUME_WRITE_API_KEY"):
         st.warning("Reactive Resume read and application-tracking keys must be available in the project .env before this flow can start.")
-    st.caption("Cloudflare/Supabase sync is optional. When configured, only the job record selected for this run is sent; otherwise it stays in the local database.")
+    st.caption("The job record stays in the local database. Only the Reactive Resume tracker entry for this one role is created or updated.")
     if saved_resume_path:
         local_doc_command = f'application-autopilot apply start {job_id} --resume-pdf "{saved_resume_path}"'
         if saved_letter_path:
@@ -5758,7 +6101,7 @@ def _application_desk_tab(jobs: list[dict]) -> None:
     st.info(f"After you paste the command into Terminal and press Return, check the company and role it prints. When Terminal asks `Continue with job {job_id}? Type APPLY {job_id}:`, type exactly `APPLY {job_id}` and press Return. This starts preparation and opens the employer site; it does not submit the application.")
     with st.expander(f"Terminal walkthrough for job {job_id}: prompts and what they mean", expanded=True):
         st.markdown(
-            f"**1 · Confirm you have the right job.** Type `APPLY {job_id}` only after the company, role, language and posting link printed above it all look right. This is permission to prepare this one job, save/link its PDFs in RxResume, optionally sync its job record when cloud sync is configured, and open the employer site. It is **not** the employer’s Submit button. If the details are wrong, type `CANCEL` and press Return; Terminal will say no application was opened."
+            f"**1 · Confirm you have the right job.** Type `APPLY {job_id}` only after the company, role, language and posting link printed above it all look right. This is permission to prepare this one job, save/link its PDFs in RxResume, and open the employer site. It is **not** the employer’s Submit button. If the details are wrong, type `CANCEL` and press Return; Terminal will say no application was opened."
         )
         st.markdown(
             f"**2 · Follow any extra safety prompts.** If Terminal asks `LINK DOCS {job_id}`, confirm adding the selected PDFs to the existing Saved RxResume entry. If it finds one clear Apply action, check the employer website it prints before typing `OPEN APPLICATION {job_id}`. `FILL {job_id}` fills only empty, clearly labelled contact fields. `ATTACH {job_id}` adds the selected PDFs to the employer’s form; if you skip it, attach them yourself in the browser."
@@ -5776,11 +6119,7 @@ def _application_desk_tab(jobs: list[dict]) -> None:
 
 
 def _workflow_guide_tab() -> None:
-    _page_hero(
-        "Start here · the full process in plain language",
-        "How ApplyPath works",
-        "Use this guide when you are unsure where to click, when to open Terminal, what Python does, how AI fits in, or when your documents reach Reactive Resume.",
-    )
+    st.caption("Use this guide when you are unsure where to click, when to open Terminal, what Python does, how AI fits in, or when your documents reach Reactive Resume.")
     with st.expander("Starting the workspace: when to use Terminal", expanded=False):
         st.markdown(
             "**If the dashboard is already open, you can stay in the browser.** For normal job searching, reviewing, and moving selected jobs, use the dashboard buttons. "
@@ -5829,8 +6168,8 @@ def _workflow_guide_tab() -> None:
         ),
         (
             "02 · Confirm your profile and connections",
-            "Use **Candidate profile** to choose English or German and review your experience, language levels and editable skill phrases. Use **Sources & settings** for search terms, boards and feeds. Use **Connections** and **Infrastructure** to check account links.",
-            "Before an application, the private contact profile needs your name and email. If it is not ready, the Application desk shows the Terminal command `applypath apply profile setup`. Contact details are stored locally by default. When you approve an employer form or submission, the selected answers and documents are sent to that employer. Cloud sync sends selected job records, not your CV, motivation letter or answer library.",
+            "Use **Candidate profile** to choose English or German and review your experience, language levels and editable skill phrases. Use **Sources & settings** for search terms, boards and feeds. Use **Connections** and **System & sync** to check account links.",
+            "Before an application, the private contact profile needs your name and email. If it is not ready, the Application desk shows the Terminal command `applypath apply profile setup`. Contact details are stored locally by default. When you approve an employer form or submission, the selected answers and documents are sent to that employer. Reactive Resume receives only the tracker entry and the PDFs you chose for that role, never your answer library.",
         ),
         (
             "03 · Find jobs with Python",
@@ -5839,7 +6178,7 @@ def _workflow_guide_tab() -> None:
         ),
         (
             "04 · Review and organize roles",
-            "Use **Job overview** to see all roles and their current stages. Use **Match & shortlist** to compare job descriptions with evidence from your CV. Use **Pipeline** to move several selected jobs together, reject them, mark them not interested or remove local records.",
+            "Use **Job overview** to see all roles and their current stages. Use **Rank & shortlist** to compare job descriptions with evidence from your CV. Use the board in **Application desk** to move several selected jobs together, reject them, mark them not interested or remove local records.",
             "Yellow means possible duplicate; check the employer, title, location and posting date before keeping both. A recent application color takes priority: green for less than two months, red from two to less than six months. Blue means a role is in your pipeline but you have not applied. These colors are review cues; your explicit rejection and six-month reapply checks still control the workflow.",
         ),
         (
@@ -5860,7 +6199,7 @@ def _workflow_guide_tab() -> None:
         (
             "08 · Start one application from Terminal",
             "Copy the exact command shown on **Application desk** and run it in Terminal. For local PDFs it looks like `application-autopilot apply start JOB_ID --resume-pdf \"/path/to/resume.pdf\" --letter-pdf \"/path/to/letter.pdf\"`. Type the requested `APPLY JOB_ID` only after checking the employer and role.",
-            "The Python application runner checks prior applications and rejected status, syncs the selected job record to Supabase when configured, creates or links the Saved RxResume entry, attaches and verifies the chosen PDFs, then opens the employer site in a visible browser. You sign in yourself, review the form, and confirm any clearly labelled Apply action. Contact fields are filled only when clearly identified; legal/consent choices and verification challenges stay with you.",
+            "The Python application runner checks prior applications and rejected status, creates or links the Saved RxResume entry, attaches and verifies the chosen PDFs, then opens the employer site in a visible browser. You sign in yourself, review the form, and confirm any clearly labelled Apply action. Contact fields are filled only when clearly identified; legal/consent choices and verification challenges stay with you.",
         ),
         (
             "09 · Finish and verify tracking",
@@ -5879,12 +6218,11 @@ def _workflow_guide_tab() -> None:
 
     st.markdown("### When to use each tool")
     tool_rows = [
-        {"Tool": "Dashboard", "Use it for": "Search controls, selecting jobs, matching, pipeline stages, answer review, language/profile review, PDFs and cloud health."},
+        {"Tool": "Dashboard", "Use it for": "Search controls, selecting jobs, matching, pipeline stages, answer review, language/profile review, PDFs and setup health."},
         {"Tool": "Python", "Use it for": "Public source searches on demand, safe job-page reading, matching helpers and the one-job application runner. You do not need to write Python for normal use."},
         {"Tool": "Terminal", "Use it for": "Starting the dashboard, one-time browser/profile setup, signing into Claude Code, and running the exact `apply start` command displayed for a selected job."},
         {"Tool": "Your AI provider", "Use it for": "Drafting a role-specific CV and motivation letter from the prepared brief, then producing a claims audit. You review and upload the final PDFs."},
         {"Tool": "Reactive Resume", "Use it for": "Your original resume/letter library plus the application tracker. Each job's Saved entry receives the reviewed application PDFs; a verified submission moves that entry to Applied."},
-        {"Tool": "Supabase / Cloudflare", "Use it for": "A private cloud copy of selected job records and source details. Candidate documents and answer-library content are not part of this job sync."},
     ]
     st.dataframe(tool_rows, hide_index=True, width="stretch")
 
@@ -5901,14 +6239,12 @@ def _workflow_guide_tab() -> None:
     st.markdown("### Where to find things in this workspace")
     workspace_rows = [
         {"Section": "Home", "Tab": "Command center", "Purpose": "Today's focus: roles to triage, follow-ups, deadlines, interviews, integrity warnings, funnel and best next roles."},
-        {"Section": "Home", "Tab": "How it works", "Purpose": "A plain-language map of the full process, dashboard pages, tools and color signals."},
+        {"Section": "Home", "Tab": "Command center → How ApplyPath works", "Purpose": "A plain-language map of the full process, dashboard pages, tools and color signals."},
         {"Section": "Find", "Tab": "Discover jobs", "Purpose": "Select location, search phrases, skills, public sources and job cards."},
-        {"Section": "Find", "Tab": "Saved for later", "Purpose": "Postings you found but are not ready to decide on: kept out of every working list, with a reminder date and a note, until you bring them back or drop them."},
-        {"Section": "Find", "Tab": "Rank & triage", "Purpose": "Transparent review-priority score, deal-breakers, language gate, deadlines and posting integrity; batch shortlist."},
-        {"Section": "Find", "Tab": "Match & shortlist", "Purpose": "Compare the role with your recorded skills, inspect duplicates and shortlist positions."},
+        {"Section": "Find", "Tab": "Discover jobs → Saved for later", "Purpose": "Postings you found but are not ready to decide on: kept out of every working list, with a reminder date and a note, until you bring them back or drop them."},
+        {"Section": "Find", "Tab": "Rank & shortlist", "Purpose": "Ranked list or job cards with CV evidence; transparent review-priority score, deal-breakers, language gate, deadlines and posting integrity; batch shortlist."},
         {"Section": "Find", "Tab": "Job overview", "Purpose": "One searchable table of all roles with stage, application date, color signal and tracker state."},
-        {"Section": "Apply", "Tab": "Pipeline", "Purpose": "Move multiple roles together, review outcomes, reject or remove local records."},
-        {"Section": "Apply", "Tab": "Application desk", "Purpose": "Batch mode: select several roles, Claude drafts CV + letter for each in a background queue, you review, edit and approve PDFs. Detail mode: integrity gate, brief, PDFs, ATS check and the one-job command."},
+        {"Section": "Apply", "Tab": "Application desk", "Purpose": "Board: every role by stage; move several together, reject or archive old records. Prepare & apply · batch mode: select several roles, Claude drafts CV + letter for each in a background queue, you review, edit and approve PDFs. Detail mode: integrity gate, brief, PDFs, ATS check and the one-job command."},
         {"Section": "Apply", "Tab": "Apply now", "Purpose": "Every role with a reviewed CV and letter, in your order. Reorder, tick the ones to send and start them one after another in Terminal with the usual APPLY/SUBMIT confirmations."},
         {"Section": "Apply", "Tab": "Answer library", "Purpose": "Keep bilingual application answers, review new questions and approve exact reuse."},
         {"Section": "Apply", "Tab": "Follow-ups", "Purpose": "Silent applications and finished interviews with editable follow-up / thank-you drafts. You send them yourself."},
@@ -5920,7 +6256,7 @@ def _workflow_guide_tab() -> None:
         {"Section": "Setup", "Tab": "Candidate profile", "Purpose": "Review English/German profile wording, languages and skills."},
         {"Section": "Setup", "Tab": "Sources & settings", "Purpose": "Add/remove search terms, save company boards and configure public feeds."},
         {"Section": "Setup", "Tab": "Connections", "Purpose": "Choose an AI provider and check optional Claude Code sign-in."},
-        {"Section": "Setup", "Tab": "Infrastructure", "Purpose": "Check cloud health, sync history and selected-record sync actions."},
+        {"Section": "Setup", "Tab": "System & sync", "Purpose": "Check local setup health, AI status and send selected roles to Reactive Resume."},
     ]
     st.dataframe(workspace_rows, hide_index=True, width="stretch")
     st.info("The full printable/readable guide is also saved in the project as `docs/WORKSPACE_GUIDE.md`.")
@@ -5941,14 +6277,16 @@ def _clear_pending_duplicate_selection() -> None:
 
 
 NAV_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
-    ("Home", (("Command center", "🏠"), ("How it works", "📘"))),
-    ("Find", (("Discover jobs", "🔎"), ("Saved for later", "🅿️"), ("Rank & triage", "🎯"), ("Match & shortlist", "🧩"), ("Job overview", "🗂️"))),
-    ("Apply", (("Pipeline", "🛤️"), ("Application desk", "📝"), ("Apply now", "🚀"), ("Answer library", "💬"), ("Follow-ups", "⏰"), ("Interview prep", "🎤"))),
+    ("Home", (("Command center", "🏠"),)),
+    ("Find", (("Discover jobs", "🔎"), ("Rank & shortlist", "🎯"), ("Job overview", "🗂️"))),
+    ("Apply", (("Application desk", "📝"), ("Apply now", "🚀"), ("Answer library", "💬"), ("Follow-ups", "⏰"), ("Interview prep", "🎤"))),
     ("Grow", (("Applications & insights", "📈"), ("Reports & salary", "📊"), ("Skill intelligence", "🧠"))),
-    ("Setup", (("Positioning", "🧭"), ("Candidate profile", "👤"), ("Sources & settings", "⚙️"), ("Connections", "🔌"), ("Infrastructure", "☁️"))),
+    ("Setup", (("Positioning", "🧭"), ("Candidate profile", "👤"), ("Sources & settings", "⚙️"), ("Connections", "🔌"), ("System & sync", "🛠️"))),
 )
 PAGE_NAMES = tuple(name for _, pages in NAV_SECTIONS for name, _ in pages)
-PAGE_ALIASES = {"Overview": "Command center"}
+PAGE_ALIASES = {"Overview": "Command center", "Infrastructure": "System & sync", "Saved for later": "Discover jobs",
+                "Rank & triage": "Rank & shortlist", "Match & shortlist": "Rank & shortlist", "Pipeline": "Application desk",
+                "How it works": "Command center"}
 
 
 def _page_slug(name: str) -> str:
@@ -5956,6 +6294,10 @@ def _page_slug(name: str) -> str:
 
 
 def _navigate(page: str) -> None:
+    if page == "Saved for later":  # lives inside Discover jobs: open that section
+        st.session_state["open_saved_for_later"] = True
+    if page == "How it works":  # lives inside Command center: open the guide
+        st.session_state["open_how_it_works"] = True
     page = PAGE_ALIASES.get(page, page)
     if page not in PAGE_NAMES:
         page = "Command center"
@@ -5970,7 +6312,11 @@ def _current_page() -> str:
     page = st.session_state.get("autopilot_page")
     if not page:
         slug = str(st.query_params.get("page", "") or "")
-        page = next((name for name in PAGE_NAMES if _page_slug(name) == slug), "Command center")
+        page = next((name for name in (*PAGE_NAMES, *PAGE_ALIASES) if _page_slug(name) == slug), "Command center")
+        if page == "Saved for later":
+            st.session_state["open_saved_for_later"] = True
+        if page == "How it works":
+            st.session_state["open_how_it_works"] = True
     page = PAGE_ALIASES.get(page, page)
     if page not in PAGE_NAMES:
         page = "Command center"
@@ -5982,7 +6328,7 @@ def _sidebar(page: str, jobs: list[dict], hidden_duplicates: list[dict], counts:
     with st.sidebar:
         st.markdown(
             '<div class="ap-brand"><div class="ap-brand-mark">🧭</div><div><div class="ap-brand-name">ApplyPath</div>'
-            '<div class="ap-brand-sub">Private · local-first job search</div></div></div>',
+            '<div class="ap-brand-sub">Free · runs on your computer</div></div></div>',
             unsafe_allow_html=True,
         )
         query = st.text_input("Quick find", placeholder="🔍  Find a role or company", key="sidebar_quick_find", label_visibility="collapsed")
@@ -6224,11 +6570,11 @@ def main() -> None:
     except Exception:  # a damaged private file must not break navigation
         followups_due = 0
     badges = {
-        "Rank & triage": counts["discovered"] + counts["reviewing"],
-        "Pipeline": counts["shortlisted"] + counts["preparing"] + counts["ready_for_review"],
+        "Rank & shortlist": counts["discovered"] + counts["reviewing"],
+        "Application desk": counts["shortlisted"] + counts["preparing"] + counts["ready_for_review"],
         "Follow-ups": followups_due,
         "Interview prep": counts["interview"],
-        "Saved for later": len(saved_for_later.due(later_entries)) or len(later_entries),
+        "Discover jobs": len(saved_for_later.due(later_entries)),
     }
     try:
         badges["Apply now"] = len(web_pages._apply_queue.ready_jobs(
@@ -6246,6 +6592,9 @@ def main() -> None:
         move_jobs_to=_move_jobs_to,
         load_activity=lambda limit=6: _load_activity(limit=limit),
         search_keywords=_search_keywords,
+        render_cards=_match_cards_view,
+        render_guide=_workflow_guide_tab,
+        nav_sections=NAV_SECTIONS,
     )
 
     web_pages.usage_header(ctx)
@@ -6261,24 +6610,16 @@ def main() -> None:
 
     if page == "Command center":
         web_pages.command_center(ctx, jobs, len(hidden_duplicates), rx_snapshot)
-    elif page == "How it works":
-        _workflow_guide_tab()
     elif page == "Job overview":
         _job_overview_tab(all_jobs)
     elif page == "Applications & insights":
         _application_insights_tab(rx_snapshot)
     elif page == "Discover jobs":
-        _discovery_workspace_tab(rx_snapshot, all_jobs)
-    elif page == "Saved for later":
-        _saved_for_later_tab(all_jobs, later_entries)
-    elif page == "Rank & triage":
-        web_pages.rank_and_triage(ctx, jobs)
-    elif page == "Match & shortlist":
-        _match_cards_tab(jobs, hidden_duplicates)
-    elif page == "Pipeline":
-        _pipeline_board_tab(jobs, hidden_duplicates)
+        _discovery_workspace_tab(rx_snapshot, all_jobs, later_entries)
+    elif page == "Rank & shortlist":
+        web_pages.rank_and_triage(ctx, jobs, hidden_duplicates)
     elif page == "Application desk":
-        _application_desk_tab(jobs)
+        _application_desk_page(jobs, hidden_duplicates)
     elif page == "Apply now":
         web_pages.apply_now_page(ctx, jobs)
     elif page == "Answer library":
@@ -6303,7 +6644,7 @@ def main() -> None:
         _sources_settings_tab()
         _source_adapter_cards()
         _updates_settings_section()
-    elif page == "Infrastructure":
+    elif page == "System & sync":
         _infrastructure_tab(all_jobs)
 
 

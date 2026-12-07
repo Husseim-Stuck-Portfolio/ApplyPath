@@ -399,6 +399,32 @@ def imported_application_ids(data_dir: str | Path | None = None) -> set[str]:
         connection.close()
 
 
+def recent_rxresume_imports(days: int = 7, data_dir: str | Path | None = None) -> dict[int, str]:
+    """Jobs first brought in from Reactive Resume in the last `days` days: {job_id: first import time (UTC, ISO)}."""
+    from datetime import timedelta
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds").replace("+00:00", "Z")
+    connection = connect(data_dir)
+    try:
+        rows = connection.execute(
+            """SELECT job_id, MIN(first_seen_at) FROM job_sources
+               WHERE source = 'rxresume_import' GROUP BY job_id HAVING MIN(first_seen_at) >= ?""",
+            (cutoff,),
+        ).fetchall()
+        return {int(row[0]): str(row[1]) for row in rows}
+    finally:
+        connection.close()
+
+
+def import_label(imported_at: str) -> str:
+    """'Imported from Reactive Resume · 4 Dec, 14:20' in local time."""
+    try:
+        moment = datetime.fromisoformat(str(imported_at).replace("Z", "+00:00")).astimezone()
+    except ValueError:
+        return "Imported from Reactive Resume"
+    return f"Imported from Reactive Resume · {moment.day} {moment.strftime('%b, %H:%M')}"
+
+
 def imported_posting_urls(data_dir: str | Path | None = None) -> dict[str, str]:
     connection = connect(data_dir)
     try:

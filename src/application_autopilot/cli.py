@@ -18,7 +18,6 @@ from application_autopilot.application_profile import (
 from application_autopilot.application_runner import confirm_application, start_application, sync_confirmed_application
 from application_autopilot.browser_apply import BrowserApplyError
 from application_autopilot.config import load_local_environment
-from application_autopilot.cloud_sync import CloudSyncError, sync_local_jobs
 from application_autopilot.db import STATUSES, connect, database_path, get_job, list_jobs, update_status, upsert_job
 from application_autopilot.rxresume import RxResumeClient, RxResumeError
 from application_autopilot.rxresume_applications import RxResumeApplicationError
@@ -40,10 +39,6 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--data-dir", type=Path, help="Local data folder (default: .application-autopilot in the current directory).")
     commands = parser.add_subparsers(dest="group", required=True)
-
-    cloud = commands.add_parser("cloud", help="Sync local job inventory to the protected Cloudflare API")
-    cloud_commands = cloud.add_subparsers(dest="action", required=True)
-    cloud_commands.add_parser("sync", help="Send local job snapshots to Supabase through Cloudflare")
 
     jobs = commands.add_parser("jobs", help="Import and manage job postings")
     job_commands = jobs.add_subparsers(dest="action", required=True)
@@ -177,9 +172,8 @@ def _parser() -> argparse.ArgumentParser:
     w_review = writing_commands.add_parser("review", help="Run the reviewer and humanizer again on a role's latest drafts")
     w_review.add_argument("job_id", type=int)
 
-    doctor = commands.add_parser("doctor", help="Check Python env, browser support, .env, Reactive Resume, the Cloud Worker and Claude Code (secrets are never printed)")
+    doctor = commands.add_parser("doctor", help="Check Python env, browser support, .env, Reactive Resume and the AI provider (secrets are never printed)")
     doctor.add_argument("--job", type=int, help="Also check whether this job can be applied to now")
-    doctor.add_argument("--retry-sync", action="store_true", help="With --job: re-send that one job record to your private Supabase (idempotent upsert)")
     doctor.add_argument("--skip-network", action="store_true", help="Only run local checks")
 
     interview = commands.add_parser("interview", help="Interview question bank: import questions you were asked, list them")
@@ -346,7 +340,7 @@ def _application_profile(args: argparse.Namespace) -> int:
         print(f"Private profile file: {path}")
         for key, label in PROFILE_FIELDS:
             print(f"{'Set' if fields.get(key) else 'Missing':<8} {label}")
-        print("Values are not displayed. This profile stays local and is never sent to job boards or Supabase.")
+        print("Values are not displayed. This profile stays local and is never sent to job boards.")
         return 0
 
     print("Enter only contact details you want prefilled into employer forms. Fields are saved locally with private file permissions.")
@@ -652,9 +646,7 @@ def _run(args: argparse.Namespace) -> int:
     if args.group == "doctor":
         from application_autopilot.doctor import run_doctor
 
-        if args.retry_sync and args.job is None:
-            raise ValueError("--retry-sync needs --job JOB_ID.")
-        return run_doctor(args.job, args.retry_sync, args.data_dir, args.skip_network)
+        return run_doctor(args.job, args.data_dir, args.skip_network)
     if args.group == "drafts":
         return _drafts(args)
     if args.group == "writing":
@@ -726,11 +718,6 @@ def _run(args: argparse.Namespace) -> int:
             print(f"SHA-256: {digest}")
             return 0
         raise ValueError("Unknown Reactive Resume command.")
-
-    if args.group == "cloud":
-        result = sync_local_jobs(args.data_dir)
-        print(f"Cloud sync complete: {result['jobs_synced']} jobs and {result['sources_synced']} source records.")
-        return 0
 
     if args.group == "jobs" and args.action == "hiringcafe-searches":
         for search in _hiringcafe_searches():
@@ -847,7 +834,6 @@ def main() -> int:
         RxResumeApplicationError,
         ApplicationProfileError,
         BrowserApplyError,
-        CloudSyncError,
         ValueError,
     ) as exc:
         print(f"Error: {exc}", file=sys.stderr)

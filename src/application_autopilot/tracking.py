@@ -12,7 +12,7 @@ import os
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from application_autopilot.db import connect, database_path, get_job, list_integration_syncs, log_activity, record_application, set_integration_sync
+from application_autopilot.db import connect, database_path, early_reapply_allowed, get_job, list_integration_syncs, log_activity, record_application, set_integration_sync
 
 
 def application_note(job: dict, *, resume_pdf: Path | None, letter_pdf: Path | None, reference: str = "", notes: str = "",
@@ -155,7 +155,8 @@ def mark_applied(job_id: int, *, reference: str = "", notes: str = "", applied_o
                 connection.execute("UPDATE jobs SET status = 'submitted_verified', submission_evidence = ?, status_updated_at = ? WHERE id = ?",
                                    (reference[:500], _history_stamp(latest), int(job_id)))
             elif job["status"] not in APPLIED_STATUSES:
-                recent = latest is not None and _within_six_months(str(latest["applied_on"]), applied_on)
+                recent = (latest is not None and _within_six_months(str(latest["applied_on"]), applied_on)
+                          and not early_reapply_allowed(connection, int(job_id)))  # you confirmed a new application
                 if recent:
                     # This role already has an application on record (it was moved back to an earlier stage afterwards):
                     # "Mark as applied" restores it instead of failing the six-month rule or silently doing nothing.

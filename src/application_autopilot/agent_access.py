@@ -8,8 +8,26 @@ import tempfile
 from pathlib import Path
 
 
+# Where the Claude Code installers put the `claude` command. A dashboard started from a desktop shortcut
+# can have a shorter PATH than your Terminal, so these are checked too.
+CLAUDE_FALLBACK_LOCATIONS = (
+    "~/.local/bin/claude",
+    "~/.claude/local/claude",
+    "~/.npm-global/bin/claude",
+    "/opt/homebrew/bin/claude",
+    "/usr/local/bin/claude",
+)
+
+
 def claude_code_path() -> str | None:
-    return shutil.which("claude")
+    found = shutil.which("claude")
+    if found:
+        return found
+    for location in CLAUDE_FALLBACK_LOCATIONS:
+        candidate = Path(location).expanduser()
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
 
 
 def _write_terminal_launcher(path: Path, working_directory: Path, claude_path: str, command_args: list[str]) -> Path:

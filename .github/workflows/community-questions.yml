@@ -1,0 +1,36 @@
+name: Community questions
+
+# Once a week, copy newly approved community questions from Supabase into
+# data/questions/public_seed.json and open a pull request for review.
+# Nothing reaches main until a maintainer merges that pull request.
+on:
+  schedule:
+    - cron: "0 6 * * 1"   # Mondays 06:00 UTC
+  workflow_dispatch:       # "Run workflow" button in the Actions tab
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Read approved questions from Supabase
+        run: python tools/sync_community_questions.py
+      - name: Open a pull request when there are new questions
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: community/questions-update
+          commit-message: "chore(questions): add approved community questions"
+          title: "chore(questions): add approved community questions"
+          body: |
+            New questions shared by ApplyPath users and approved in Supabase.
+            Only question wording, language and category; no answers or personal data.
+            Check the wording, then merge so the next release ships them.
+          add-paths: data/questions/public_seed.json
+          delete-branch: true

@@ -1,4 +1,4 @@
-"""New dashboard pages: Command center, Rank & triage, Follow-ups,
+"""New dashboard pages: Command center, Rank & shortlist, Follow-ups,
 Interview prep, Reports & salary, plus shared ranking/integrity helpers.
 
 ``web.py`` passes a small context object (``ctx``) with the helpers these
@@ -10,6 +10,7 @@ Required ctx attributes: ``status_labels``, ``project_root``, ``navigate``,
 from __future__ import annotations
 
 import json
+import os
 import re
 import zlib
 from collections import Counter
@@ -21,6 +22,7 @@ import streamlit as st
 from application_autopilot import ui_theme as ui
 from application_autopilot.application_profile import load_application_profile
 from application_autopilot.ats_check import ats_report, extract_pdf_text
+from application_autopilot.application_insights import import_label, recent_rxresume_imports
 from application_autopilot.db import connect, database_path
 from application_autopilot.fit_ranking import DEFAULT_WEIGHTS, DIMENSION_LABELS, load_ranking_preferences, rank_job, save_ranking_preferences
 from application_autopilot.search_preferences import default_excluded_job_types
@@ -183,6 +185,47 @@ def select_all_table_box(box_key: str, label: str = "Select all", container=None
     value = (container or st).checkbox(label, key=box_key, on_change=_bump, args=(version_key,),
                                        help="Tick to select every row in this table, untick to clear them. You can still change single rows afterwards.")
     return bool(value), int(st.session_state.get(version_key, 0))
+
+
+def _table_box_changed(base: str, column: str) -> None:
+    """A select-all box above an editable table changed: keep what you already typed in the table, then set the column."""
+    version = int(st.session_state.get(f"{base}__version", 0))
+    edits = (st.session_state.get(f"{base}_{version}") or {}).get("edited_rows", {}) or {}
+    carried = st.session_state.setdefault(f"{base}__carried", {})
+    for position, changes in edits.items():
+        carried.setdefault(int(position), {}).update(changes)
+    forced = st.session_state.setdefault(f"{base}__forced", {})
+    forced[column] = bool(st.session_state.get(f"{base}__all_{column}"))
+    for changes in carried.values():
+        changes.pop(column, None)
+    st.session_state[f"{base}__version"] = version + 1
+
+
+def table_select_all(base: str, rows: list[dict], boxes: list[tuple[str, str]], container=None) -> str:
+    """'Select all' boxes for the tick columns of an editable table (st.data_editor). Changes `rows` in place so the table
+    shows your earlier edits plus the ticked columns, and returns the key to give the table. `boxes` is [(column, label)]."""
+    target = container or st
+    columns = target.columns(len(boxes)) if len(boxes) > 1 else [target]
+    for column_slot, (column, label) in zip(columns, boxes):
+        column_slot.checkbox(f"{label} ({len(rows)})", key=f"{base}__all_{column}", on_change=_table_box_changed, args=(base, column),
+                             help="Tick to select this column in every row of the table, untick to clear it. You can still change single rows afterwards.")
+    carried = st.session_state.get(f"{base}__carried", {})
+    forced = st.session_state.get(f"{base}__forced", {})
+    for position, row in enumerate(rows):
+        for column, value in forced.items():
+            if column in row:
+                row[column] = value
+        for column, value in (carried.get(position) or {}).items():
+            if column in row:
+                row[column] = value
+    return f"{base}_{int(st.session_state.get(f'{base}__version', 0))}"
+
+
+def table_select_all_reset(base: str, columns: list[str]) -> None:
+    """After the table was saved: forget carried edits and untick the boxes."""
+    for key in (f"{base}__carried", f"{base}__forced", *(f"{base}__all_{column}" for column in columns)):
+        st.session_state.pop(key, None)
+    st.session_state[f"{base}__version"] = int(st.session_state.get(f"{base}__version", 0)) + 1
 
 
 # ---------------------------------------------------------------- stars and interview markers (every role card)
@@ -405,6 +448,13 @@ def _go_button(ctx, label: str, page: str, key: str, primary: bool = False) -> N
     st.button(label, key=key, type="primary" if primary else "secondary", on_click=ctx.navigate, args=(page,), width="stretch")
 
 
+def ai_unavailable(ctx, reason: str, key: str) -> None:
+    """Say plainly why an AI button is greyed out and how to switch AI on (instead of a silent disabled button)."""
+    st.warning("**AI buttons are paused:** " + reason)
+    if getattr(ctx, "navigate", None):
+        _go_button(ctx, "🔌 Set up AI in Connections", "Connections", key=f"ai_setup_{key}")
+
+
 def _status(ctx, job: dict) -> str:
     return ctx.status_labels.get(str(job.get("status") or ""), str(job.get("status") or ""))
 
@@ -433,6 +483,116 @@ def followup_rows(jobs: list[dict]) -> list[dict]:
 
 
 # ---------------------------------------------------------------- Command center
+def free_and_local_banner() -> None:
+    st.success(
+        "**ApplyPath is free and runs on your computer.** No ApplyPath account, no subscription, no ApplyPath server: "
+        "your jobs, CV and answers are saved in a folder on this computer. Data leaves it only when you choose an action "
+        "that needs it, such as searching a job board, asking your AI, or updating your Reactive Resume tracker.",
+        icon="🆓",
+    )
+
+
+def local_ai_setup_card(ctx) -> None:
+    """Shown only while no AI is ready: how to switch on AI that runs from this computer (no API key needed)."""
+    from application_autopilot.ai_provider import provider_status
+
+    ready, reason = provider_status()
+    if ready:
+        return
+    with st.container(border=True):
+        st.markdown("#### 🤖 Switch on AI (optional, takes about 5 minutes)")
+        st.caption("ApplyPath does not use an API key or an ApplyPath AI server. It talks to an AI program you run from this computer. "
+                   "Everything else works without AI. " + reason)
+        claude_tab, local_tab = st.tabs(["Option A · Claude Code (best results)", "Option B · Free local model (Ollama)"])
+        with claude_tab:
+            st.markdown(
+                "1. You need a Claude **Pro or Max** plan (paid) at claude.ai.\n"
+                "2. Install Claude Code: open Terminal and run the command from the official guide.\n"
+                "3. Run `claude` once in Terminal and sign in with your Claude account (not an API key).\n"
+                "4. Restart ApplyPath. It finds Claude Code by itself and this box disappears.\n\n"
+                "Claude Code runs from your computer, but the text of each AI request is processed on Anthropic's servers."
+            )
+            st.link_button("Open the Claude Code install guide", "https://code.claude.com/docs/en/quickstart")
+        with local_tab:
+            st.markdown(
+                "1. Install **Ollama** (free) from ollama.com and run `ollama pull llama3.1` in Terminal.\n"
+                "2. In **Setup → Connections**, choose *OpenAI-compatible API or local model*, base URL `http://localhost:11434/v1`, model `llama3.1`, and save.\n\n"
+                "Free, and the text never leaves your computer. Answers are usually less polished than Claude's, and the "
+                "interactive document workspace still needs Claude Code."
+            )
+            st.link_button("Open ollama.com", "https://ollama.com")
+        _go_button(ctx, "🔌 Open Connections", "Connections", key="cc_ai_setup")
+
+
+def rxresume_invite_card() -> None:
+    """Invite users without Reactive Resume keys to create a free account, so phone updates can reach this dashboard."""
+    if os.environ.get("RXRESUME_API_KEY") and os.environ.get("RXRESUME_WRITE_API_KEY"):
+        return
+    with st.container(border=True):
+        st.markdown("#### 📱 Get the full experience with a free Reactive Resume account")
+        st.caption("Reactive Resume (rxresu.me) is a free, open-source CV builder with an application tracker you can open on your phone. "
+                   "Connect it and you can mark a rejection or a new application on the go, then press **Sync now** in Discover jobs to bring it into ApplyPath.")
+        st.markdown(
+            "1. Create a free account at rxresu.me.\n"
+            "2. In Reactive Resume open **Settings → Developer → API keys** and create a read-only key and a Full access key.\n"
+            "3. Add them to the `.env` file in the ApplyPath folder as `RXRESUME_API_KEY=…` and `RXRESUME_WRITE_API_KEY=…`, then restart ApplyPath."
+        )
+        st.link_button("Create a free Reactive Resume account", "https://rxresu.me")
+
+
+SECTION_GUIDE = {
+    "Find": "Search job boards, score every role and decide what is worth your time.",
+    "Apply": "Prepare a tailored CV and letter, apply on the employer's site and keep in touch afterwards.",
+    "Grow": "See how your search is going and which skills employers ask for.",
+    "Setup": "Tell ApplyPath who you are, what to look for and which services to use. Do this once, adjust any time.",
+}
+PAGE_GUIDE = {
+    "Command center": "Your day at a glance and links to everything.",
+    "Discover jobs": "Search job boards by job family, sync roles from Reactive Resume and keep a list of roles saved for later.",
+    "Rank & shortlist": "Every role scored 0 to 100 with reasons; shortlist, drop or save roles for later.",
+    "Job overview": "Every role in one table, grouped by stage, including recent Reactive Resume imports.",
+    "Application desk": "Prepare and apply role by role, with a board of every role by stage.",
+    "Apply now": "Roles with a reviewed CV and letter, ready to send.",
+    "Answer library": "Your saved answers to application questions, and sharing questions with the community.",
+    "Follow-ups": "Follow-up drafts for silent applications, thank-you notes and the interview calendar.",
+    "Interview prep": "Likely questions for each role, matched to your STAR stories.",
+    "Applications & insights": "What happened to your applications, including your Reactive Resume tracker.",
+    "Reports & salary": "Charts of your search and salary benchmarks to compare offers.",
+    "Skill intelligence": "Which skills postings ask for most, and where your CV has gaps.",
+    "Positioning": "Your two career angles (primary and adjacent): target titles, base CV and how each role is pitched.",
+    "Candidate profile": "The CV facts and skills ApplyPath uses to match you to roles. Check them once.",
+    "Sources & settings": "Where to search, keywords, company boards, job types to skip and app updates.",
+    "Connections": "Choose your AI (Claude Code, Ollama or another provider), add Reactive Resume keys and run the setup check.",
+    "System & sync": "Health of your local workspace, AI on this computer and the Reactive Resume tracker sync.",
+}
+
+
+def section_hub(ctx) -> None:
+    """Command center: links to every section, with the Setup pages explained one by one."""
+    sections = getattr(ctx, "nav_sections", None)
+    if not sections:
+        return
+    st.markdown("### Where to go")
+    work = [(name, pages) for name, pages in sections if name in {"Find", "Apply", "Grow"}]
+    columns = st.columns(len(work))
+    for column, (section, pages) in zip(columns, work):
+        with column, st.container(border=True):
+            st.markdown(f"#### {section}")
+            st.caption(SECTION_GUIDE.get(section, ""))
+            for name, icon in pages:
+                st.button(f"{icon}  {name}", key=f"hub_{section}_{name}", on_click=ctx.navigate, args=(name,),
+                          help=PAGE_GUIDE.get(name), width="stretch")
+    setup = next((pages for name, pages in sections if name == "Setup"), ())
+    if setup:
+        with st.container(border=True):
+            st.markdown("#### Setup")
+            st.caption(SECTION_GUIDE["Setup"])
+            for name, icon in setup:
+                text_col, button_col = st.columns([3, 1], vertical_alignment="center")
+                text_col.markdown(f"**{icon} {name}** · {PAGE_GUIDE.get(name, '')}")
+                button_col.button(f"Open {name}", key=f"hub_Setup_{name}", on_click=ctx.navigate, args=(name,), width="stretch")
+
+
 def command_center(ctx, jobs: list[dict], hidden_duplicate_count: int, rx_snapshot: dict) -> None:
     now = datetime.now()
     greeting = "Good morning" if now.hour < 12 else "Good afternoon" if now.hour < 18 else "Good evening"
@@ -446,23 +606,30 @@ def command_center(ctx, jobs: list[dict], hidden_duplicate_count: int, rx_snapsh
     followups = followup_rows(jobs)
     due = [row for row in followups if row["action"]]
 
+    free_and_local_banner()
     ui.hero(
         f"{now.strftime('%A, %d %B %Y')} · command center",
         f"{greeting}. Here is your search at a glance.",
         "Everything that needs your attention today, ranked by what moves your search forward. All numbers come from your local inventory.",
         stats=[(str(len(active)), "active roles"), (str(to_review), "to review"), (str(applied_30), "applied · 30 days"), (str(len(due)), "follow-ups due")],
     )
+    section_hub(ctx)
+    if getattr(ctx, "render_guide", None):
+        with st.expander("📘 How ApplyPath works · the full process in plain language",
+                         expanded=bool(st.session_state.pop("open_how_it_works", False))):
+            ctx.render_guide()
+    local_ai_setup_card(ctx)
+    rxresume_invite_card()
     with st.expander("First visit? Accounts and privacy", expanded=not jobs):
         st.info("You can use the local job tracker, candidate profile, search settings, and answer library without creating any service accounts. ApplyPath has no app account or hosted profile service.")
         st.markdown(
-            "- **Cloudflare and Supabase:** not needed for local use or the assisted application flow. They are only for optional remote copies of selected job records.\n"
-            "- **AI:** starts off. If you choose, use Claude Code, any OpenAI-compatible API, or a local Ollama/LM Studio service. Remote AI providers may require their own account and API key; local models need no provider account. Claude Code sends prompts to an AI service for processing; remote endpoints receive the selected text and may charge. A local model stays local only if its service does not relay requests. The interactive job workspace and background multi-role draft generation queue currently require Claude Code.\n"
+            "- **AI:** if Claude Code is installed, ApplyPath uses it; otherwise AI starts off. If you choose, use Claude Code, any OpenAI-compatible API, or a local Ollama/LM Studio service. Remote AI providers may require their own account and API key; local models need no provider account. Claude Code sends prompts to an AI service for processing; remote endpoints receive the selected text and may charge. A local model stays local only if its service does not relay requests. The interactive job workspace and background multi-role draft generation queue currently require Claude Code.\n"
             "- **Reactive Resume:** an account is needed only if you want to create its CV export or use ApplyPath's built-in Apply now/tracker workflow. Apply now needs a read-only API key and a Full access tracking key; that key can delete data in Reactive Resume, even though ApplyPath does not use it to delete. Without those keys, local search, answers, and document preparation still work.\n"
             "- **LinkedIn:** only needed if you choose to download your own Experience and Skills archive; ApplyPath never asks for login details.\n"
             "- **GitHub:** only needed if you choose to share a reviewed question contribution with the community. Employer websites may require their own sign-in."
         )
     if hidden_duplicate_count:
-        st.caption(f"{hidden_duplicate_count} duplicate listing(s) are hidden from these totals. Restore them from Pipeline.")
+        st.caption(f"{hidden_duplicate_count} duplicate listing(s) are hidden from these totals. Restore them from the Application desk board.")
 
     ui.stat_row([
         ("To review", to_review, "new + reviewing", "🔎", "blue"),
@@ -482,12 +649,12 @@ def command_center(ctx, jobs: list[dict], hidden_duplicate_count: int, rx_snapsh
     ready_to_apply = len(_apply_queue.ready_jobs(readiness_jobs, doc_states(readiness_jobs)))
     st.markdown("### Today's focus")
     tiles = [
-        ("🎯", len(top_unreviewed), "Triage new roles", "Ranked by skills, title, location and language gate.", "blue", "Rank & triage", "Open triage"),
+        ("🎯", len(top_unreviewed), "Triage new roles", "Ranked by skills, title, location and language gate.", "blue", "Rank & shortlist", "Open triage"),
         ("⏰", len(due), "Follow-ups & thank-yous", "Silent applications and finished interviews with a ready draft.", "red" if due else "grey", "Follow-ups", "Open follow-ups"),
-        ("📅", len(deadlines), "Deadlines this week", "Postings with an application deadline in the next 7 days.", "yellow" if deadlines else "grey", "Rank & triage", "See deadlines"),
+        ("📅", len(deadlines), "Deadlines this week", "Postings with an application deadline in the next 7 days.", "yellow" if deadlines else "grey", "Rank & shortlist", "See deadlines"),
         ("🚀", ready_to_apply, "Ready to apply", f"Reviewed CV + letter saved. {preparing + counts['shortlisted']} more role(s) waiting in Application desk.", "violet", "Apply now", "Open Apply now"),
         ("🎤", counts["interview"] + counts["screening"], "Interview prep", "Map likely questions to your STAR stories.", "green", "Interview prep", "Prepare"),
-        ("🛡️", len(integrity_flags), "Integrity warnings", "Hidden text or instruction-like lines in a posting.", "red" if integrity_flags else "grey", "Rank & triage", "Inspect"),
+        ("🛡️", len(integrity_flags), "Integrity warnings", "Hidden text or instruction-like lines in a posting.", "red" if integrity_flags else "grey", "Rank & shortlist", "Inspect"),
     ]
     for start in (0, 3):
         columns = st.columns(3)
@@ -538,7 +705,7 @@ def command_center(ctx, jobs: list[dict], hidden_duplicate_count: int, rx_snapsh
                 st.caption(f"Reactive Resume tracker: {rx_count} record(s) · details in Applications & insights.")
 
     st.markdown("### Best next roles")
-    st.markdown('<div class="ap-note">Top of your review queue by provisional review priority. Scores explain themselves on the Rank & triage page; they are not interview probabilities.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="ap-note">Top of your review queue by provisional review priority. Scores explain themselves on the Rank & shortlist page; they are not interview probabilities.</div>', unsafe_allow_html=True)
     top = [item for item in review_ranked if not item[1]["vetoed"]][:5]
     if not top:
         st.info("No active roles yet. Discover jobs to fill your queue.")
@@ -600,14 +767,33 @@ def _report_html(ctx, jobs: list[dict], followups: list[dict]) -> str:
     return build_html_report(jobs, channels=channels, followups=followups, status_labels=ctx.status_labels)
 
 
-# ---------------------------------------------------------------- Rank & triage
-def rank_and_triage(ctx, jobs: list[dict]) -> None:
+# ---------------------------------------------------------------- Rank & shortlist
+def _angle_explainer(ctx, positioning: dict) -> None:
+    """Short, plain explanation of the two application angles, with a way to Positioning."""
+    with st.container(border=True):
+        text_col, button_col = st.columns([0.78, 0.22], vertical_alignment="center")
+        primary, adjacent = positioning["primary"], positioning["adjacent"]
+        text_col.markdown(
+            "**Application angle** · how you present yourself for a role.  \n"
+            f"{primary['icon']} **{primary['label']}**: roles close to what you already do, so you lead with your direct experience.  \n"
+            f"{adjacent['icon']} **{adjacent['label']}**: roles next to your field (a career step or switch), so you lead with transferable skills.  \n"
+            "ApplyPath picks the angle from the posting's wording; *Both angles* shows every role."
+        )
+        text_col.caption("**Positioning** is where you set up the two angles: the job titles that belong to each, your headline and pitch, "
+                         "and which base CV to use. Your documents and answers then follow the angle of each role.")
+        if getattr(ctx, "navigate", None):
+            _go_button(ctx, "🧭 Open Positioning", "Positioning", key="rank_open_positioning")
+
+
+def rank_and_triage(ctx, jobs: list[dict], hidden_duplicates: list[dict] | None = None) -> None:
     preferences = load_ranking_preferences()
     ui.hero(
-        "Find · rank & triage",
-        "Rank your queue, veto the deal-breakers",
-        "Every saved role gets a transparent review-priority score from seven visible rules, a language gate, your deal-breakers, deadline detection and a posting integrity check.",
+        "Find · rank & shortlist",
+        "Decide which roles are worth your time",
+        "Every saved role gets a score from 0 to 100 that explains itself. Filter by stage and application angle, look at the list or the job cards, "
+        "then shortlist, drop or save roles for later.",
     )
+    st.caption("**How to use it:** 1. Filter the roles · 2. Check the score or the CV evidence · 3. Select roles and press ⭐ Shortlist, 🙅 Not interested or 🅿️ Save for later.")
     status_options = [status for status in ctx.status_labels if status not in {"submitted_verified"}]
     controls = st.columns([2.2, 1.4, 1, 1])
     selected_statuses = controls[0].multiselect(
@@ -618,9 +804,27 @@ def rank_and_triage(ctx, jobs: list[dict]) -> None:
     hide_vetoed = controls[2].toggle("Hide vetoed", value=False, key="rank_hide_vetoed")
     deadlines_only = controls[3].toggle("Deadlines ≤ 7d", value=False, key="rank_deadlines_only")
 
-    rows = ranked(ctx, jobs, set(selected_statuses) if selected_statuses else None)
+    recent_rx = recent_rxresume_imports()
+    include_rx = False
+    if recent_rx:
+        include_rx = st.toggle(
+            f"📱 Include the {len(recent_rx)} role(s) imported from Reactive Resume in the last 7 days, whatever their stage",
+            value=True, key="rank_include_rx",
+            help="Roles you added or updated in Reactive Resume (for example on your phone) and brought in with Sync now on Discover jobs.",
+        )
+    wanted = set(selected_statuses) if selected_statuses else None
+    rows = ranked(ctx, [job for job in jobs if wanted is None or job.get("status") in wanted or (include_rx and int(job.get("id") or 0) in recent_rx)])
+    if include_rx:
+        rx_rows = [job for job, _ in rows if int(job.get("id") or 0) in recent_rx]
+        with st.expander(f"📱 New from Reactive Resume · {len(rx_rows)} role(s) imported in the last 7 days", expanded=False):
+            for job in sorted(rx_rows, key=lambda item: recent_rx[int(item["id"])], reverse=True):
+                st.markdown(f"**{ui.esc(job.get('title') or 'Role not listed')}** · {ui.esc(job.get('company') or 'Company not listed')} "
+                            + ui.pill(_status(ctx, job), "grey") + ui.pill(import_label(recent_rx[int(job['id'])]), "violet", "📱"),
+                            unsafe_allow_html=True)
+            st.caption("They are marked 📱 in the list below, with the date and time they were imported.")
     positioning = load_positioning()
     overrides = load_job_angles()
+    _angle_explainer(ctx, positioning)
     angle_filter = st.radio(
         "Application angle",
         ["Both angles", *ANGLE_IDS],
@@ -646,7 +850,11 @@ def rank_and_triage(ctx, jobs: list[dict]) -> None:
     if deadlines_only:
         rows = [item for item in rows if item[1]["deadline_days"] is not None and 0 <= item[1]["deadline_days"] <= 7]
 
-    if not rows:
+    view = st.radio("View", ["📋 Ranked list", "🃏 Job cards with CV evidence"], horizontal=True, key="rank_view",
+                    help="Same roles, two views: a sortable list with scores, or cards that show which skills the posting shares with your CV.")
+    if view != "📋 Ranked list" and getattr(ctx, "render_cards", None):
+        ctx.render_cards([job for job, _ in rows], hidden_duplicates)
+    elif not rows:
         st.info("No roles match these filters.")
     else:
         table = []
@@ -661,6 +869,7 @@ def rank_and_triage(ctx, jobs: list[dict]) -> None:
                 "Company": str(job.get("company") or ""),
                 "Where": result["location_label"],
                 "Stage": _status(ctx, job),
+                "Imported": ("📱 " + import_label(recent_rx[int(job["id"])]).removeprefix("Imported from ")) if int(job["id"]) in recent_rx else "",
                 "Strengths": ", ".join(result["strengths"][:5]),
                 "Gaps": ", ".join(result["gaps"][:5]),
                 "Flags": " · ".join(result["vetoes"] + result["flags"])[:200],
@@ -697,10 +906,10 @@ def rank_and_triage(ctx, jobs: list[dict]) -> None:
                 st.toast(f"Updated {updated} role(s).")
                 st.rerun()
         if actions[4].button("🅿️ Save for later", key="rank_action_later", disabled=not picked, width="stretch",
-                             help="Out of every working list without deciding; they wait under Find → Saved for later."):
+                             help="Out of every working list without deciding; they wait under Discover jobs → Saved for later."):
             from application_autopilot import saved_for_later
 
-            added = saved_for_later.park([int(job["id"]) for job in picked], reason="Rank & triage")
+            added = saved_for_later.park([int(job["id"]) for job in picked], reason="Rank & shortlist")
             st.toast(f"Saved {added} role(s) for later.")
             st.rerun()
 
@@ -760,7 +969,7 @@ def _ranking_preferences_editor(preferences: dict) -> None:
         default=preferences.get("excluded_job_types", []),
         accept_new_options=True,
         key="rank_pref_excluded_job_types",
-        help="These roles are hidden in Discover jobs and vetoed in Rank & triage. Add your own terms or clear the selection to disable exclusions.",
+        help="These roles are hidden in Discover jobs and vetoed in Rank & shortlist. Add your own terms or clear the selection to disable exclusions.",
     )
     target_seniority = st.selectbox(
         "Target seniority",
@@ -853,7 +1062,7 @@ def followups_page(ctx, jobs: list[dict]) -> None:
         if st.button("Save", key="fu_settings_save", type="primary"):
             _fu.save_settings(weekly_goal=int(weekly), use_learned_timing=learned, ghost_after_days=int(ghost), auto_close_after_days=int(auto_close))
             st.rerun()
-        st.caption(f"Fixed waiting time and max follow-ups ({preferences['follow_up_days']} days · {preferences['max_follow_ups']}) live in Rank & triage preferences.")
+        st.caption(f"Fixed waiting time and max follow-ups ({preferences['follow_up_days']} days · {preferences['max_follow_ups']}) live in Rank & shortlist preferences.")
 
     profile = load_application_profile(database_path().parent)
     sender = str(profile.get("full_name") or " ".join(part for part in (profile.get("first_name"), profile.get("last_name")) if part) or "")
@@ -917,7 +1126,7 @@ def followups_page(ctx, jobs: list[dict]) -> None:
             } for row in ordered], hide_index=True, width="stretch")
         else:
             st.caption("No submitted or in-process applications yet.")
-        _go_button(ctx, "Change follow-up timing in ranking preferences", "Rank & triage", key="fu_prefs_link")
+        _go_button(ctx, "Change follow-up timing in ranking preferences", "Rank & shortlist", key="fu_prefs_link")
 
 
 def _record_reply_popover(ctx, job: dict, key: str) -> None:
@@ -983,7 +1192,7 @@ def _followup_card(ctx, row: dict, jobs_by_id: dict, marks: dict, sender: str) -
             notes = st.text_area("What should it mention? (your own notes: a topic from the interview, a project they described…)", height=80, key=f"fu_notes_{key}")
             consent = st.checkbox(f"Send this draft, my notes and the cleaned job posting to {ai_name}.", key=f"fu_consent_{key}")
             if not ai_ready:
-                st.caption(ai_reason)
+                ai_unavailable(ctx, ai_reason, f"fu_{key}")
             if st.button("✨ Personalise draft", key=f"fu_ai_btn_{key}", disabled=not (consent and ai_ready)):
                 with st.spinner(f"{ai_name} is rewriting the draft…"):
                     try:
@@ -1049,7 +1258,7 @@ def _interview_calendar(ctx, jobs: list[dict], interviews: list[dict], log: dict
     _interview_history(ctx, jobs, marks)
     jobs_by_id = {int(job["id"]): job for job in jobs}
     open_rows = [row for row in interviews if row["open"]]
-    st.caption("Every interview marked on a role card (⭐/🎤 buttons on Pipeline, Apply now, Command center, Follow-ups…). The date can stay empty until it is known.")
+    st.caption("Every interview marked on a role card (⭐/🎤 buttons on Application desk, Apply now, Command center, Follow-ups…). The date can stay empty until it is known.")
     left, right = st.columns([0.7, 0.3], vertical_alignment="center")
     dated = [row for row in open_rows if row.get("date")]
     right.download_button("📅 Add to my calendar (.ics)", _role_marks.ics_calendar(interviews), file_name="interviews.ics", mime="text/calendar",
@@ -1320,7 +1529,7 @@ def question_bank_tab(ctx, jobs: list[dict], stories: list[dict]) -> None:
     query = top[3].text_input("Search", key="bank_query", placeholder="e.g. stakeholder, dbt")
     categories = st.multiselect("Categories", [category for category in bank.CATEGORIES if any(item.get("category") == category for item in items)], key="bank_categories")
     if not ready:
-        st.caption(reason)
+        ai_unavailable(ctx, reason, "bank")
     ai_ok = consent and ready
 
     with st.expander("Share generic interview questions with the ApplyPath community", expanded=False):
@@ -1624,13 +1833,15 @@ def answer_writer_section(ctx, entries: list[dict], jobs: list[dict]) -> None:
                 st.rerun()
             except ValueError as exc:
                 st.error(str(exc))
-        with ai_col.popover("✨ Improve with AI", width="stretch", disabled=leave_blank or is_choice or not text.strip()):
+        with ai_col.popover("✨ Improve with AI", width="stretch", disabled=leave_blank or is_choice):
             st.caption(f"Sends this question, your answer and a factual CV summary (no contact details) to {ai_name}. "
                        "Short factual answers (dates, numbers, yes/no) rarely need it.")
             ready, reason = provider_status()
             if not ready:
-                st.caption(reason)
-            if st.button("Improve my answer", key=f"writer_ai_go_{entry_id}", disabled=not ready, type="primary"):
+                ai_unavailable(ctx, reason, f"writer_{entry_id}")
+            elif not text.strip():
+                st.info("Write a first version of your answer above, then AI can polish it.")
+            if st.button("Improve my answer", key=f"writer_ai_go_{entry_id}", disabled=not (ready and text.strip()), type="primary"):
                 with st.spinner(f"{ai_name} is improving your answer…"):
                     try:
                         st.session_state[f"writer_ai_{entry_id}"] = coach.review_answer(
@@ -1683,7 +1894,9 @@ def answer_ai_review_section(ctx, entries: list[dict], jobs: list[dict]) -> None
                               + f" to {ai_name}.", key="answer_review_consent")
         ready, reason = provider_status()
         if not ready:
-            st.caption(reason)
+            ai_unavailable(ctx, reason, "answer_review")
+        elif not consent:
+            st.caption("Tick the box above to allow sending; the button then switches on.")
         if st.button("🧐 Review & improve", type="primary", key="answer_review_run", disabled=not (consent and ready)):
             with st.spinner(f"{ai_name} is reviewing the answer…"):
                 try:
@@ -1892,6 +2105,12 @@ def desk_angle_selector(ctx, job: dict, language: str) -> dict:
 
 
 def positioning_page(ctx, jobs: list[dict]) -> None:
+    st.info(
+        "**What is Positioning?** It decides how you present yourself for each role. Your **🔹 primary career profile** is for roles close "
+        "to what you already do. If you are also aiming at a neighbouring field, switch on the **🔸 adjacent-career profile**: it gets its own "
+        "job titles, headline, pitch and base CV. ApplyPath then picks the right angle for every role, and your CV, letter and answers follow it.",
+        icon="🧭",
+    )
     enabled_before = angles_enabled()
     enabled_now = st.toggle(
         "Use two application angles for career transitions",
@@ -2376,7 +2595,7 @@ def desk_batch(ctx, jobs: list[dict]) -> None:
     st.markdown("### 1 · Choose the roles to draft")
     st.caption("Claude drafts a tailored CV and motivation letter for each selected role, one after another, in the background. You can keep working or leave this page; marks on every job card show the progress.")
     if not eligible:
-        st.info("Shortlist roles first (Rank & triage or Match & shortlist). They appear here.")
+        st.info("Shortlist roles first (Rank & shortlist). They appear here.")
         return
     only_missing = st.toggle("Only roles without ready documents", value=True, key="batch_only_missing")
     rows_source = [job for job in eligible if not only_missing or states[int(job["id"])]["state"] in {"none", "failed", "partial"}]
@@ -3449,15 +3668,45 @@ def _website_handling_settings() -> None:
 
 
 # ================================================================ Answer library: Claude-drafted answers
+@st.fragment(run_every=4)
+def ai_queue_panel(kind: str, project_root: str) -> None:
+    """Live status of the background AI queue for one task; refreshes itself and reloads the page when a batch is saved."""
+    from application_autopilot import ai_task_queue as _queue
+
+    _queue.ensure_worker(project_root)
+    summary = _queue.status()[kind]
+    waiting, running, done, failed = summary["pending"], summary["running"], summary["done"], summary["failed"]
+    seen_key = f"ai_queue_seen_{kind}"
+    if done + failed != st.session_state.get(seen_key, done + failed):
+        st.session_state[seen_key] = done + failed
+        st.rerun(scope="app")  # new drafts were saved: show them in the tables
+    st.session_state[seen_key] = done + failed
+    if not (waiting or running or done or failed):
+        return
+    total = waiting + running + done + failed
+    label = (f"Queue: {running} being written now, {waiting} waiting, {done} done" + (f", {failed} failed" if failed else "")
+             if waiting or running else f"Queue finished: {done} done" + (f", {failed} failed" if failed else ""))
+    st.progress((done + failed) / total if total else 0.0, text=label)
+    for error in summary["errors"][:3]:
+        st.caption(f"⚠️ {error}")
+    left, right = st.columns(2)
+    if not (waiting or running) and left.button("Clear the finished queue", key=f"ai_queue_clear_{kind}"):
+        _queue.clear(kind)
+        st.rerun(scope="app")
+    if waiting and right.button(f"Cancel the {waiting} waiting", key=f"ai_queue_cancel_{kind}"):
+        _queue.clear(kind, finished_only=False)
+        st.rerun(scope="app")
+
+
 def answer_drafting_section(ctx, entries: list[dict], jobs: list[dict]) -> None:
     from application_autopilot.ai_provider import provider_label, provider_status
-    from application_autopilot.answer_drafting import MAX_BATCH, AnswerDraftError, candidate_facts, draft_answers_batch, needs_personal_input
-    from application_autopilot.application_answers import save_answer_drafts
+    from application_autopilot import ai_task_queue as _queue
+    from application_autopilot.answer_drafting import needs_personal_input
 
     with st.container(border=True):
         ai_name = provider_label()
         st.markdown(f"### ✍️ Draft answers with {ai_name}")
-        st.caption(f"Pick up to ten open questions. {ai_name} drafts first-person answers from your master CV and, if you choose a job, connects your experience to that company's mission. Every draft lands in the Review queue below unapproved: edit it until every sentence is true for you, then tick approval.")
+        st.caption(f"Pick as many open questions as you like; they wait in a queue and {ai_name} drafts them ten at a time in the background while you keep working. {ai_name} drafts first-person answers from your master CV and, if you choose a job, connects your experience to that company's mission. Every draft lands in the Review queue below unapproved: edit it until every sentence is true for you, then tick approval.")
         open_entries = [item for item in entries if not item.get("approved_for_reuse")]
         personal = [item for item in open_entries if needs_personal_input(item.get("question", ""), item.get("category", ""))]
         draftable = [item for item in open_entries if item not in personal]
@@ -3466,16 +3715,18 @@ def answer_drafting_section(ctx, entries: list[dict], jobs: list[dict]) -> None:
         if not draftable:
             st.success(f"No open questions that {ai_name} could draft from your CV.")
             return
+        queued = _queue.queued_ids("answer_draft")
         rows = [{
             "Draft": False,
             "Question": item["question"],
             "Category": item.get("category", ""),
             "Language": item.get("language", ""),
-            "Status": "Draft to review" if item.get("answer") else "Unanswered",
+            "Status": "In the queue" if item["id"] in queued else ("Draft to review" if item.get("answer") else "Unanswered"),
             "id": item["id"],
         } for item in draftable]
+        draft_key = table_select_all("answer_draft_editor", rows, [("Draft", "Select all")])
         edited = st.data_editor(
-            rows, hide_index=True, width="stretch", key="answer_draft_editor",
+            rows, hide_index=True, width="stretch", key=draft_key,
             disabled=["Question", "Category", "Language", "Status"],
             column_config={"Draft": st.column_config.CheckboxColumn("Draft", width="small"), "Question": st.column_config.TextColumn(width="large"), "id": None},
         )
@@ -3495,37 +3746,20 @@ def answer_drafting_section(ctx, entries: list[dict], jobs: list[dict]) -> None:
             + (" and this job posting" if job else "") + f" to {ai_name}. The answers stay unapproved drafts until I verify them.",
             key="answer_draft_consent",
         )
-        too_many = len(chosen_ids) > MAX_BATCH
-        if too_many:
-            st.warning(f"Select at most {MAX_BATCH} questions per batch.")
         ready, reason = provider_status()
         if not ready:
-            st.caption(reason)
-        if st.button(f"Draft {len(chosen_ids)} answer(s) with {ai_name}", type="primary", key="answer_draft_run",
-                     disabled=not (chosen_ids and consent and ready) or too_many):
-            inputs = _brief_inputs(ctx)
-            facts = candidate_facts(inputs["evidence"], inputs["master"])
-            chosen = [item for item in draftable if item["id"] in chosen_ids]
-            with st.spinner(f"{ai_name} is drafting your answers…"):
-                try:
-                    drafts = draft_answers_batch(chosen, facts, job)
-                except AnswerDraftError as exc:
-                    st.error(str(exc))
-                    return
-            from application_autopilot.answer_drafting import polish_answers
-            from application_autopilot.application_review import load_settings
-
-            with st.spinner("Checking that the answers read like you wrote them…"):
-                drafts = polish_answers(drafts, {item["id"]: item.get("language", "") for item in chosen},
-                                        auto_humanize=load_settings(_data())["humanize"])
-            humanized = sum(1 for value in drafts.values() if (value.get("writing") or {}).get("humanized"))
-            if humanized:
-                st.session_state["answers_humanized_note"] = f"{humanized} answer(s) were rewritten by the Humanizer so they read like you."
-            saved = save_answer_drafts({key: {k: v for k, v in value.items() if k != "writing"} for key, value in drafts.items()})
-            needs_you = sum(1 for value in drafts.values() if value["needs_user_input"] or not value["answer"])
-            st.success(f"Saved {len(saved) - needs_you} draft answer(s) for your review" + (f"; {needs_you} need your own facts" if needs_you else "") + ". Open the Review queue below to edit and approve them.")
-            st.session_state.pop("answer_draft_editor", None)
+            ai_unavailable(ctx, reason, "answer_draft")
+        elif not chosen_ids or not consent:
+            st.caption("Tick questions in the Draft column (or Select all) and the consent box above; the button then switches on.")
+        if st.button(f"Queue {len(chosen_ids)} question(s) for {ai_name}", type="primary", key="answer_draft_run",
+                     disabled=not (chosen_ids and consent and ready),
+                     help=f"Add as many as you like, also while a batch is running. {ai_name} drafts them {_queue.BATCH} at a time in the background."):
+            added = _queue.enqueue("answer_draft", chosen_ids, job_id=int(job["id"]) if job else 0)
+            _queue.ensure_worker(ctx.project_root)
+            table_select_all_reset("answer_draft_editor", ["Draft"])
+            st.toast(f"{added} question(s) queued" + (f"; {len(chosen_ids) - added} were already in the queue" if added < len(chosen_ids) else "") + ".")
             st.rerun()
+        ai_queue_panel("answer_draft", str(ctx.project_root))
 
 
 # ================================================================ contact details editor
