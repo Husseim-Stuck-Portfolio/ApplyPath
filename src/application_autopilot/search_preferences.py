@@ -98,22 +98,60 @@ def load_role_families(directory=None) -> tuple[dict, ...]:
         if not isinstance(family, dict) or not str(family.get("id") or "").strip():
             continue
         languages = family.get("languages", {})
-        terms = []
+        by_language: dict[str, list[str]] = {}
         if isinstance(languages, dict):
-            for phrases in languages.values():
+            for language, phrases in languages.items():
                 if isinstance(phrases, list):
-                    terms.extend(str(item).strip() for item in phrases if str(item).strip())
-        result.append({**family, "terms": list(dict.fromkeys(terms))})
+                    by_language[str(language)] = unique_phrases(phrases)
+        terms = unique_phrases(phrase for phrases in by_language.values() for phrase in phrases)
+        result.append({**family, "terms": terms, "terms_by_language": by_language})
     return tuple(result)
 
 
-def family_terms(family_ids: list[str] | tuple[str, ...]) -> list[str]:
+# Languages of the job ads in each country, for the languages job families use (titles in other languages are
+# not translations: a family simply lists the usual titles of each language).
+COUNTRY_LANGUAGES = {
+    "DE": ("de",), "AT": ("de",), "LI": ("de",), "CH": ("de", "fr", "it"), "LU": ("fr", "de"),
+    "FR": ("fr",), "BE": ("fr", "nl"), "MC": ("fr",), "CA": ("en", "fr"),
+    "IT": ("it",), "SM": ("it",), "ES": ("es",), "PT": ("pt",), "NL": ("nl",), "PL": ("pl",),
+}
+LANGUAGE_NAMES = {"en": "English", "de": "German", "fr": "French", "it": "Italian", "es": "Spanish",
+                  "pt": "Portuguese", "nl": "Dutch", "pl": "Polish"}
+
+
+def family_languages(country_codes) -> frozenset[str] | None:
+    """Languages whose family titles go into the search: English, plus those of the countries searched.
+
+    None (every language) when no country is chosen. Titles of your own families ("any") are always used.
+    """
+    codes = {str(code).upper() for code in country_codes or () if str(code).strip()}
+    if not codes:
+        return None
+    return frozenset({"en", "any", *(language for code in codes for language in COUNTRY_LANGUAGES.get(code, ()))})
+
+
+def unique_phrases(phrases) -> list[str]:
+    """Phrases without blanks or repeats; "Data scientist" repeats "Data Scientist" (the first spelling is kept)."""
+    seen: set[str] = set()
+    unique = []
+    for phrase in phrases:
+        text = str(phrase).strip()
+        if text and text.casefold() not in seen:
+            seen.add(text.casefold())
+            unique.append(text)
+    return unique
+
+
+def family_terms(family_ids: list[str] | tuple[str, ...], languages=None) -> list[str]:
+    """Titles of these families; only those in `languages` (see family_languages) when it is given."""
     wanted = {str(item) for item in family_ids}
-    return list(dict.fromkeys(
+    return unique_phrases(
         phrase
         for family in load_role_families() if str(family.get("id")) in wanted
-        for phrase in family.get("terms", [])
-    ))
+        for language, phrases in family.get("terms_by_language", {}).items()
+        if languages is None or language in languages
+        for phrase in phrases
+    )
 
 
 @lru_cache(maxsize=1)

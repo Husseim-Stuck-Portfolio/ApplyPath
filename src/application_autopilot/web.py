@@ -62,7 +62,7 @@ from application_autopilot.db import (
 from application_autopilot.matching import load_candidate_evidence, match_job
 from application_autopilot.fit_ranking import load_ranking_preferences, save_ranking_preferences
 from application_autopilot.location_search import chip_label, country_places, display_place, get_place, matches_selected_places, place_aliases, place_label, place_options_for_countries, selected_places as resolve_selected_places
-from application_autopilot.search_preferences import default_excluded_job_types, excluded_title_hits, family_terms, load_role_families
+from application_autopilot.search_preferences import LANGUAGE_NAMES, default_excluded_job_types, excluded_title_hits, family_languages, family_terms, load_role_families, unique_phrases
 from application_autopilot.skill_intelligence import SKILL_ALIASES, SKILL_GROUPS, analyze_skill_demand
 from application_autopilot.language_detection import detect_job_language
 from application_autopilot.translation import TranslationError, translate_application_answer, translate_application_answers_batch
@@ -533,13 +533,28 @@ def _search_keywords() -> list[str]:
     configured = [*SEARCH_CONFIG.get("keywords", []), *SEARCH_CONFIG.get("skill_keywords", [])]
     ordered = [item for item in configured if str(item).strip().casefold() not in disabled]
     ordered.extend(settings.get("custom_keywords", []))
-    ordered.extend(family_terms(settings.get("selected_role_families", [])))
-    return list(dict.fromkeys(str(item).strip() for item in ordered if str(item).strip()))
+    ordered.extend(_family_terms_for(settings.get("selected_role_families", []), settings))
+    return unique_phrases(ordered)  # case-blind: each phrase gets one checkbox, keyed on its casefold
+
+
+def _search_country_codes(settings: dict) -> list[str]:
+    """Countries chosen on Discover jobs; before that setting existed, the countries of the saved places."""
+    saved = settings.get("search_countries")
+    if isinstance(saved, list):
+        return [str(code).upper() for code in saved if str(code).strip()]
+    places = settings.get("selected_search_places")
+    places = resolve_selected_places([str(item) for item in places]) if isinstance(places, list) else []
+    return sorted({str(place.get("country_code") or "").upper() for place in places if place.get("country_code")})
+
+
+def _family_terms_for(family_ids: list[str], settings: dict | None = None) -> list[str]:
+    """Titles of these job families in English and the languages of the countries searched."""
+    settings = _load_local_settings() if settings is None else settings
+    return family_terms(family_ids, family_languages(_search_country_codes(settings)))
 
 
 def _built_in_search_keywords() -> list[str]:
-    ordered = [*SEARCH_CONFIG.get("keywords", []), *SEARCH_CONFIG.get("skill_keywords", [])]
-    return list(dict.fromkeys(str(item).strip() for item in ordered if str(item).strip()))
+    return unique_phrases([*SEARCH_CONFIG.get("keywords", []), *SEARCH_CONFIG.get("skill_keywords", [])])
 
 
 def _log_event(action: str, **fields) -> None:
@@ -4603,7 +4618,7 @@ def _apply_family_selection(previous_families: list[str], selected_families: lis
     tab reconnecting with old values can't undo choices made elsewhere.
     """
     settings = _load_local_settings()
-    new_terms = set(family_terms(selected_families))
+    new_terms = set(_family_terms_for(selected_families, settings))
     saved_terms = settings.get("selected_search_phrases")
     if not isinstance(saved_terms, list):
         saved_terms = _search_keywords()
@@ -4617,7 +4632,7 @@ def _apply_family_selection(previous_families: list[str], selected_families: lis
     settings["selected_role_families"] = list(selected_families)
     _save_local_settings(settings)  # _search_keywords() reads the families from the file
     phrases = [
-        item for item in dict.fromkeys([*_search_keywords(), *family_terms(selected_families)])
+        item for item in unique_phrases([*_search_keywords(), *_family_terms_for(selected_families)])
         if item.casefold() in selected_terms_casefold
     ]
     _save_setting_changes(selected_search_phrases=phrases)
@@ -4628,11 +4643,30 @@ def _apply_family_selection(previous_families: list[str], selected_families: lis
 def _on_role_families_change() -> None:
     previous_families = list(_load_local_settings().get("selected_role_families", []))
     selected_families = list(st.session_state.get("discovery_role_families") or [])
-    _apply_family_selection(previous_families, selected_families, set(family_terms(previous_families)))
+    _apply_family_selection(previous_families, selected_families, set(_family_terms_for(previous_families)))
+
+
+def _on_search_countries_change() -> None:
+    """Countries also decide the languages of the job family titles: swap them in the search phrases."""
+    families = list(_load_local_settings().get("selected_role_families", []))
+    old_terms = set(_family_terms_for(families))
+    _save_setting_changes(search_countries=list(st.session_state.get("discovery_search_countries") or []))
+    if families:
+        _apply_family_selection(families, families, old_terms)
+
+
+def _family_languages_caption(settings: dict) -> str:
+    languages = family_languages(_search_country_codes(settings))
+    if languages is None:
+        return ("Titles in every language are added. Choose the countries you are looking in, further down, "
+                "to keep only English and the languages of those countries.")
+    names = [LANGUAGE_NAMES["en"], *sorted(LANGUAGE_NAMES.get(item, item) for item in languages - {"en", "any"})]
+    listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    return f"Titles in {listed} are added: English, plus the languages of the countries you are looking in."
 
 
 def _role_families_editor(settings: dict) -> None:
-    """Discover jobs: choose job families, write your own, and remove the ones you do not need."""
+    """Discover jobs: choose job families; creating and deleting families is one step further, under a toggle."""
     from application_autopilot.search_preferences import add_custom_family, hidden_builtin_families, remove_family, restore_builtin_families
 
     families = load_role_families()
@@ -4640,9 +4674,8 @@ def _role_families_editor(settings: dict) -> None:
     previous_families = [item for item in settings.get("selected_role_families", []) if item in family_by_id]
     label = f"👥 Job families · {len(previous_families)} in your search" if previous_families else "👥 Job families · pick the kinds of roles you want"
     with st.expander(label, expanded=False):
-        st.caption("A **job family** is a group of job titles that describe the same kind of work, in several languages. "
-                   "Pick one and all its titles are added to your search, so you don't have to type every variant yourself. "
-                   "For example *Data Analytics* covers Data Analyst, Reporting Analyst, Datenanalyst and Analyste de données.")
+        st.caption("A **job family** groups the usual job titles for one kind of work. Pick the families you want: "
+                   "their titles are added to your search phrases below, where you can still untick any of them.")
         st.multiselect(  # saved by _on_role_families_change
             "Job families in my search",
             options=list(family_by_id),
@@ -4652,25 +4685,33 @@ def _role_families_editor(settings: dict) -> None:
             on_change=_on_role_families_change,
             placeholder="Choose one or more job families",
         )
-        st.markdown("**Your job families** · press ✕ to remove one")
+        st.caption(_family_languages_caption(settings))
+        if not st.toggle("Manage job families: create your own, or delete one", key="family_manage"):
+            return
         for family in families:
             family_id = str(family["id"])
-            name_col, remove_col = st.columns([0.93, 0.07], vertical_alignment="center")
+            by_language = family.get("terms_by_language", {})
+            titles = " · ".join(
+                (f"{LANGUAGE_NAMES.get(language, language)}: " if language != "any" else "") + ", ".join(phrases)
+                for language, phrases in by_language.items() if phrases
+            )
+            name_col, remove_col = st.columns([0.85, 0.15], vertical_alignment="center")
             name_col.markdown(
                 f"**{html_lib.escape(str(family.get('name') or family_id))}**" + (" · *yours*" if family.get("custom") else "")
                 + (f" — {html_lib.escape(str(family.get('description')))}" if family.get("description") else "")
-                + f"<br><span class='autopilot-card-meta'>{html_lib.escape(', '.join(family.get('terms', [])[:14]))}"
-                + (" …" if len(family.get("terms", [])) > 14 else "") + "</span>",
+                + f"<br><span class='autopilot-card-meta'>{html_lib.escape(titles)}</span>",
                 unsafe_allow_html=True,
             )
-            if remove_col.button("✕", key=f"family_remove_{family_id}", help=f"Remove {family.get('name')}"):
-                old_terms = set(family_terms(previous_families))
+            removal_help = ("Deletes this family you created." if family.get("custom")
+                            else "Hides this built-in family. You can bring it back below.")
+            if remove_col.button("Delete", key=f"family_remove_{family_id}", help=removal_help):
+                old_terms = set(_family_terms_for(previous_families))
                 remove_family(family_id)
                 st.session_state.pop("discovery_role_families", None)
                 _apply_family_selection(previous_families, [item for item in previous_families if item != family_id], old_terms)
                 st.rerun()
         hidden = hidden_builtin_families()
-        if hidden and st.button(f"↩️ Bring back {len(hidden)} removed built-in famil{'y' if len(hidden) == 1 else 'ies'}", key="family_restore"):
+        if hidden and st.button(f"↩️ Bring back {len(hidden)} deleted built-in famil{'y' if len(hidden) == 1 else 'ies'}", key="family_restore"):
             restore_builtin_families()
             st.rerun()
         st.markdown("**Create your own job family**")
@@ -4685,7 +4726,7 @@ def _role_families_editor(settings: dict) -> None:
             except ValueError as exc:
                 st.error(str(exc))
             else:
-                old_terms = set(family_terms(previous_families))
+                old_terms = set(_family_terms_for(previous_families))
                 st.session_state.pop("discovery_role_families", None)
                 _apply_family_selection(previous_families, [*previous_families, family_id], old_terms)
                 st.rerun()
@@ -4743,7 +4784,7 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict], later_en
         default=[code for code in saved_countries if code in country_by_code],
         format_func=lambda code: place_label(country_by_code[code]),
         key="discovery_search_countries",
-        on_change=lambda: _save_setting_changes(search_countries=list(st.session_state.get("discovery_search_countries") or [])),
+        on_change=_on_search_countries_change,
         filter_mode="contains",
         select_all=False,  # Streamlit's "Select all / Select X matches" row: pressing Enter added every country
         placeholder="Choose one or more countries, e.g. Germany, Austria, France",
