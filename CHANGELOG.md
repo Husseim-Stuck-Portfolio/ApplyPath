@@ -4,7 +4,9 @@ Notable project changes are recorded here. Each version is published as a GitHub
 
 ## Unreleased
 
-- Added the Hirondesk swallow logo: in the sidebar, as the browser tab icon and at the top of the README.
+## 0.2.1 — 2026-12-07
+
+- **Added** the Hirondesk swallow logo: in the sidebar, as the browser tab icon and at the top of the README.
 - **Smoother updates.** After you press **Update**, the page shows "Updating Hirondesk…" instead of Streamlit's "Connection error" box, then reloads by itself when the new version is ready: no second browser tab. Files of Hirondesk you changed by hand no longer stop the update: your versions are copied to `.application-autopilot/changed-by-hand/` and the new release replaces them (they are put back if the update fails). This applies to updates started from this version on.
 
 ## 0.2.0 — 2026-12-07
