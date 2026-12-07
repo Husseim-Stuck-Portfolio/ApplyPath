@@ -4,6 +4,10 @@ Notable project changes are recorded here. Each version is published as a GitHub
 
 ## Unreleased
 
+## 0.2.0 — 2026-12-07
+
+**ApplyPath is now Hirondesk.** Same app, same data: your settings, jobs and answers stay where they are.
+
 - **Renamed** ApplyPath to **Hirondesk**: the app, the GitHub repository, the `hirondesk` command and the macOS launcher (`Hirondesk.command`). The `applypath` command, an existing `ApplyPath.command`, and `APPLYPATH_AI_API_KEY` / `APPLYPATH_COMMUNITY_*` in `.env` keep working. Your data folder and settings are unchanged.
 - **Fixed** the Reactive Resume message that named the tracker key `ApplyPath job tracking`; the key is `Autopilot job tracking`.
 - **Removed** the optional Cloudflare/Supabase cloud copy of job records, the `cloud sync` command and `doctor --retry-sync`. Reactive Resume sync no longer waits for a cloud copy. The Infrastructure page is now **System & sync**.
