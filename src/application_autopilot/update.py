@@ -106,7 +106,7 @@ def cached(data_dir: Path) -> dict:
 
 
 def check(data_dir: Path, *, force: bool = False, now: float | None = None,
-          fetch: Callable[[], list[dict]] = fetch_releases) -> dict:
+          fetch: Callable[[], list[dict]] | None = None) -> dict:
     """Releases known to this computer, asking GitHub when the last answer is a day old (or `force`).
 
     Offline or on any error the previous answer is kept and the error is noted; it never raises.
@@ -118,7 +118,7 @@ def check(data_dir: Path, *, force: bool = False, now: float | None = None,
     if known["checked_at"] and not force and 0 <= now - known["checked_at"] < CHECK_INTERVAL:  # a clock set back asks again
         return known
     try:
-        releases, error = fetch(), ""
+        releases, error = (fetch or fetch_releases)(), ""
     except Exception as exc:  # offline, rate limit, bad answer: keep what we knew
         error = f"Could not reach GitHub ({type(exc).__name__})."
     state = {"format": CACHE_FORMAT, "checked_at": now, "releases": releases, "error": error}
