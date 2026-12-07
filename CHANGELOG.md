@@ -4,6 +4,8 @@ Notable project changes are recorded here. Each version is published as a GitHub
 
 ## Unreleased
 
+- Added the Hirondesk swallow logo: in the sidebar, as the browser tab icon and at the top of the README.
+
 ## 0.2.0 — 2026-12-07
 
 **ApplyPath is now Hirondesk.** Same app, same data: your settings, jobs and answers stay where they are.
