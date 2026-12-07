@@ -1,4 +1,4 @@
-"""Tell users of an installed release when a newer ApplyPath release is out.
+"""Tell users of an installed release when a newer Hirondesk release is out.
 
 A Git clone sitting exactly on a release tag (`v0.2.0`) is an installed release; any other clone (on
 `main` or a branch) is a development copy and never checks. A copy downloaded as a release ZIP has no
@@ -22,12 +22,12 @@ from pathlib import Path
 from typing import Callable
 from urllib.request import Request, urlopen
 
-REPOSITORY = "Husseim-Stuck-Portfolio/ApplyPath"
+REPOSITORY = "Husseim-Stuck-Portfolio/Hirondesk"
 RELEASES_URL = f"https://api.github.com/repos/{REPOSITORY}/releases?per_page=15"
 CACHE_FILE = "update_check.json"
 CACHE_FORMAT = 1  # bump when the cached shape changes: an older cache is then fetched again at once
 CHECK_INTERVAL = 24 * 3600
-FAKE_VERSION_VARIABLE = "APPLYPATH_FAKE_VERSION"  # test the banner from a development copy
+FAKE_VERSION_VARIABLE = "HIRONDESK_FAKE_VERSION"  # test the banner from a development copy
 
 _VERSION = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 
@@ -73,7 +73,7 @@ def installed_version(project_root: Path) -> str | None:
 
 def fetch_releases(timeout: float = 8.0) -> list[dict]:
     """Published releases from GitHub, newest first. Drafts, pre-releases and odd tags are left out."""
-    request = Request(RELEASES_URL, headers={"Accept": "application/vnd.github+json", "User-Agent": "ApplyPath-update-check"})
+    request = Request(RELEASES_URL, headers={"Accept": "application/vnd.github+json", "User-Agent": "Hirondesk-update-check"})
     with urlopen(request, timeout=timeout) as response:  # noqa: S310 - fixed https URL
         payload = json.loads(response.read().decode("utf-8"))
     return clean_releases(payload)
@@ -89,7 +89,7 @@ def clean_releases(payload) -> list[dict]:
             continue
         releases.append({
             "tag": tag,
-            "name": str(item.get("name") or "").strip() or f"ApplyPath {tag}",
+            "name": str(item.get("name") or "").strip() or f"Hirondesk {tag}",
             "notes": str(item.get("body") or "").strip(),
             "url": str(item.get("html_url") or ""),
             "published": str(item.get("published_at") or ""),

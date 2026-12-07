@@ -200,7 +200,7 @@ class RxResumeApplicationsClient:
             str(item.get("source") or "").strip()
             for item in source_rows if isinstance(item, dict) and item.get("source")
         })
-        source = ", ".join(source_names) or "ApplyPath"
+        source = ", ".join(source_names) or "Hirondesk"
         fields = {
             "newId": self._stable_id(job, round_number),
             "company": company,

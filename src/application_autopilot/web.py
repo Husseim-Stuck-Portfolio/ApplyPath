@@ -1515,7 +1515,7 @@ def _community_get_section(community, data_dir: Path) -> None:
         f'<div style="width:{shown}%;background:#2563eb;height:100%;border-radius:999px;transition:width .4s"></div></div></div>',
         unsafe_allow_html=True,
     )
-    st.caption((f"Checked {checked}. " if checked else "") + "ApplyPath looks for new community questions once a week when you open the Answer library; "
+    st.caption((f"Checked {checked}. " if checked else "") + "Hirondesk looks for new community questions once a week when you open the Answer library; "
                "only a read request is sent, nothing about you.")
     if check.get("error"):
         st.info(check["error"])
@@ -1567,14 +1567,14 @@ def _community_questions_box(entries: list[dict], data_dir: Path) -> None:
     from application_autopilot.private_store import load_json, save_json
 
     with st.container(border=True):
-        st.markdown("### 🌍 Share questions with the ApplyPath community")
+        st.markdown("### 🌍 Share questions with the Hirondesk community")
         celebrated = st.session_state.pop("community_celebrate", 0)
         if celebrated:
             _community_celebration(celebrated)
         shared_before = set(load_json("community_shared.json", [], data_dir) or [])
         # merged wordings: {dropped question id: id of the wording kept}; only the kept one is shared
         merged = dict(load_json("community_merged.json", {}, data_dir) or {})
-        # questions you met or added yourself; ApplyPath's own starter questions and the community's are already shared
+        # questions you met or added yourself; Hirondesk's own starter questions and the community's are already shared
         to_share = [item for item in entries if str(item.get("question") or "").strip()
                     and item.get("source") not in {"community", "seeded_draft", "paired_translation"}
                     and str(item.get("id")) not in shared_before and str(item.get("id")) not in merged]
@@ -1624,13 +1624,13 @@ def _community_questions_box(entries: list[dict], data_dir: Path) -> None:
                                            key="community_question_reviewed")
                     try:
                         st.download_button("Download the selected questions as a file", data=question_contribution_json(selected),
-                                           file_name="applypath-community-questions.json", mime="application/json",
+                                           file_name="hirondesk-community-questions.json", mime="application/json",
                                            disabled=not reviewed, key="community_question_download")
                     except CommunityContributionError as exc:
                         st.error(str(exc))
             else:
                 _community_get_section(community, data_dir)
-            st.caption("Shared questions are checked by the ApplyPath team before anyone else sees them.")
+            st.caption("Shared questions are checked by the Hirondesk team before anyone else sees them.")
         with button_slot:
             st.markdown('<style>.st-key-community_share button{min-height:4rem;font-size:1.3rem;font-weight:700;border-radius:14px}'
                         '.st-key-community_share button p{font-size:1.3rem}</style>', unsafe_allow_html=True)
@@ -1706,7 +1706,7 @@ def _answer_library_tab(jobs: list[dict] | None = None) -> None:
         or (focus == "unanswered" and not bool(item.get("answer")))
     ]
     st.caption(f"Showing {len(visible_entries)} question group(s). Choose one of the queue options above to work through that set at a time.")
-    st.info("Questions are paired across English and German. Answer in either language and ApplyPath copies that source answer into the paired translation queue; the selected AI provider can draft the other language. Review both versions and approve each separately. If Python finds a new question, it saves both language rows and pauses the application until the exact-language answer is approved.")
+    st.info("Questions are paired across English and German. Answer in either language and Hirondesk copies that source answer into the paired translation queue; the selected AI provider can draft the other language. Review both versions and approve each separately. If Python finds a new question, it saves both language rows and pauses the application until the exact-language answer is approved.")
 
     with st.container(border=True):
         st.markdown("### Add questions from an AI or research session")
@@ -1914,7 +1914,7 @@ def _render_german_candidate_profile(german_profile: dict, german_path: Path, ev
 def _candidate_profile_editor(candidate_profile: dict, german_profile: dict, edits: dict, data_dir: Path) -> None:
     with st.container(border=True):
         st.markdown("### Edit language levels and profile wording")
-        st.caption("These private edits control matching and the AI application brief. The archived master CV and source documents stay unchanged. Tick each language you want ApplyPath to use as confirmed matching evidence.")
+        st.caption("These private edits control matching and the AI application brief. The archived master CV and source documents stay unchanged. Tick each language you want Hirondesk to use as confirmed matching evidence.")
         with st.form("candidate_profile_edits_form"):
             st.markdown("**Language versions**")
             language_data = edits.get("languages") or []
@@ -1997,7 +1997,7 @@ def _candidate_profile_editor(candidate_profile: dict, german_profile: dict, edi
 
 def _master_resume_import_panel(widget_key: str) -> None:
     st.markdown("### Add your complete CV")
-    st.caption("Choose a Reactive Resume JSON export containing your full work history, education, projects, languages, and skills. ApplyPath validates and saves it in your private local data folder; this import does not contact an AI service or upload the file.")
+    st.caption("Choose a Reactive Resume JSON export containing your full work history, education, projects, languages, and skills. Hirondesk validates and saves it in your private local data folder; this import does not contact an AI service or upload the file.")
     uploaded = st.file_uploader("Full CV export · JSON", type=["json"], key=widget_key)
     if uploaded is not None and st.button("Save CV locally", type="primary", key=f"{widget_key}_save"):
         try:
@@ -2012,9 +2012,9 @@ def _candidate_tab(jobs: list[dict]) -> None:
     _page_hero(
         "Your private matching profile",
         "The experience behind each match",
-        "Review the CV phrases and confirmed facts ApplyPath stores locally for job comparisons. A separate AI task may send selected content to your AI provider; review each prompt first.",
+        "Review the CV phrases and confirmed facts Hirondesk stores locally for job comparisons. A separate AI task may send selected content to your AI provider; review each prompt first.",
     )
-    st.info("New to ApplyPath? Import your complete Reactive Resume JSON, compare its experience and skills with your own LinkedIn profile or downloaded data archive, remove outdated terms, and add the search phrases you want. ApplyPath does not sign in to or fetch LinkedIn.")
+    st.info("New to Hirondesk? Import your complete Reactive Resume JSON, compare its experience and skills with your own LinkedIn profile or downloaded data archive, remove outdated terms, and add the search phrases you want. Hirondesk does not sign in to or fetch LinkedIn.")
     st.caption("Setup instructions: docs/PROFILE_SETUP.md in the project folder.")
     evidence = load_candidate_evidence(PROJECT_ROOT)
     if not evidence.get("available"):
@@ -2022,7 +2022,7 @@ def _candidate_tab(jobs: list[dict]) -> None:
         _master_resume_import_panel("first_run_master_resume_upload")
         return
     st.markdown(f"**Selected source:** {evidence.get('document_name', 'Selected master CV')}  ·  **Local copy:** this computer. AI processing is a separate, user-invoked action.")
-    st.caption("ApplyPath surfaces phrases in common; it does not infer seniority, language proficiency, or your eligibility for a role.")
+    st.caption("Hirondesk surfaces phrases in common; it does not infer seniority, language proficiency, or your eligibility for a role.")
     cards = st.columns(4)
     cards[0].metric("Skills", len(evidence.get("skills", [])), help="Phrases extracted from the selected CV")
     cards[1].metric("Education", len(evidence.get("education", [])))
@@ -2064,7 +2064,7 @@ def _candidate_tab(jobs: list[dict]) -> None:
             value=str(profile_fields.get("linkedin_url") or ""),
             placeholder="https://www.linkedin.com/in/example-profile",
         )
-        st.caption("Stored locally. ApplyPath does not read the profile or request your login details.")
+        st.caption("Stored locally. Hirondesk does not read the profile or request your login details.")
         save_linkedin_url = st.form_submit_button("Save LinkedIn profile URL")
     if save_linkedin_url:
         try:
@@ -2123,7 +2123,7 @@ def _candidate_tab(jobs: list[dict]) -> None:
                     else:
                         overrides["removed"] = list(dict.fromkeys([*overrides["removed"], skill_to_remove]))
                     save_skill_overrides(overrides)
-                    st.success(f"Removed {skill_to_remove} from ApplyPath matching. The master CV was left unchanged.")
+                    st.success(f"Removed {skill_to_remove} from Hirondesk matching. The master CV was left unchanged.")
                     st.rerun()
                 if overrides["removed"]:
                     restore = st.selectbox("Restore a removed CV phrase", overrides["removed"], key="candidate_skill_restore")
@@ -2131,7 +2131,7 @@ def _candidate_tab(jobs: list[dict]) -> None:
                         overrides["removed"] = [item for item in overrides["removed"] if item != restore]
                         save_skill_overrides(overrides)
                         st.rerun()
-            st.caption("Changes affect ApplyPath matching and stay in a private local file. The archived master CV is never edited by these controls.")
+            st.caption("Changes affect Hirondesk matching and stay in a private local file. The archived master CV is never edited by these controls.")
         with st.container(border=True):
             st.markdown("### Education evidence")
             for item in evidence.get("education", []):
@@ -2446,7 +2446,7 @@ def _skill_intelligence_tab(jobs: list[dict]) -> None:
                 st.success(f"Added {name} to the local skill vocabulary.")
                 st.rerun()
 
-    st.caption("All learning notes and links stay in the local ApplyPath data folder. No CV text or learning log is sent to Reactive Resume or anywhere else.")
+    st.caption("All learning notes and links stay in the local Hirondesk data folder. No CV text or learning log is sent to Reactive Resume or anywhere else.")
 
 
 def _sources_settings_tab() -> None:
@@ -2460,7 +2460,7 @@ def _sources_settings_tab() -> None:
     totals[0].metric("Search phrases", len(_search_keywords()))
     totals[1].metric("Saved company boards", len(settings.get("company_boards", [])))
     totals[2].metric("Public feeds", len(settings.get("feed_sources", [])))
-    st.caption("Search preferences are stored in the private ApplyPath data folder on this computer.")
+    st.caption("Search preferences are stored in the private Hirondesk data folder on this computer.")
     with st.form("preferred_search_location_form"):
         preferred_location = st.text_input(
             "Preferred city, region, or country (optional)",
@@ -2795,7 +2795,7 @@ def _portal_manager() -> None:
 def _portal_results_import(search_terms: list[str], region: str, portals: list[dict], keyword: str, location_filter: str = "") -> None:
     """Discover jobs: read a portal's search-results page (stellenanzeigen.de or any portal) and pick postings to save."""
     with st.expander("📥 Import from a portal's results page · stellenanzeigen.de and any other portal"):
-        st.caption("Run a search on the portal, paste the address of the results page, and ApplyPath reads the postings on it from their structured job data "
+        st.caption("Run a search on the portal, paste the address of the results page, and Hirondesk reads the postings on it from their structured job data "
                    "(the data Google for Jobs uses). It only reads public pages, respects each site's robots.txt and never signs in. "
                    "If a portal blocks this, open a posting and import its single URL instead.")
         choices = {portal["id"]: portal for portal in portals if portal.get("id") not in {"arbeitnow", "talentglade"}}
@@ -2932,7 +2932,7 @@ def _connections_tab() -> None:
     flash_message = st.session_state.pop("connections_flash_message", "")
     if flash_message:
         st.success(str(flash_message))
-    st.info("Local job tracking, saved answers, and manual document preparation do not require accounts. The built-in CV importer accepts a Reactive Resume JSON export only, so an account may be needed to create that file. Apply now requires a Reactive Resume account, a read-only API key, and a Full access tracking key; Full access permits deletion in Reactive Resume, though ApplyPath does not use it to delete. Without those keys, the built-in Apply now runner is unavailable.")
+    st.info("Local job tracking, saved answers, and manual document preparation do not require accounts. The built-in CV importer accepts a Reactive Resume JSON export only, so an account may be needed to create that file. Apply now requires a Reactive Resume account, a read-only API key, and a Full access tracking key; Full access permits deletion in Reactive Resume, though Hirondesk does not use it to delete. Without those keys, the built-in Apply now runner is unavailable.")
     settings = _load_local_settings()
 
     ai_settings = load_ai_settings()
@@ -2946,7 +2946,7 @@ def _connections_tab() -> None:
     current_choice = reverse_provider_choices.get(current_ai_provider, next(iter(provider_choices)))
     with st.container(border=True):
         st.markdown("### AI provider")
-        st.caption("If Claude Code is installed on this computer, ApplyPath uses it until you choose something else; otherwise AI starts off. Each AI task starts only when you choose it. Claude Code sends prompts to an AI service for processing; a remote OpenAI-compatible endpoint receives the selected prompt and text. Requests may include candidate facts, answers, or job text, and are not sent to ApplyPath servers.")
+        st.caption("If Claude Code is installed on this computer, Hirondesk uses it until you choose something else; otherwise AI starts off. Each AI task starts only when you choose it. Claude Code sends prompts to an AI service for processing; a remote OpenAI-compatible endpoint receives the selected prompt and text. Requests may include candidate facts, answers, or job text, and are not sent to Hirondesk servers.")
         with st.form("ai_provider_settings_form"):
             provider_choice = st.selectbox("Use AI", list(provider_choices), index=list(provider_choices).index(current_choice))
             selected_provider = provider_choices[provider_choice]
@@ -2989,13 +2989,13 @@ def _connections_tab() -> None:
             if not vault_available:
                 st.caption(f"OS credential-vault status: {vault_reason}. You can still use the local restricted-permission file; it is not encrypted.")
             if is_local_ai_endpoint(base_url):
-                st.caption("This is a local endpoint. ApplyPath will not add an API key unless you enter one.")
+                st.caption("This is a local endpoint. Hirondesk will not add an API key unless you enter one.")
         if save_ai:
             try:
                 save_ai_settings(selected_provider, provider_name=provider_name, base_url=base_url, model=model_name)
                 if selected_provider == "openai_compatible" and api_key.strip():
                     save_provider_api_key("openai_compatible", api_key, storage=storage_choices[storage_choice])
-                st.session_state["connections_flash_message"] = "AI settings saved on this computer. ApplyPath did not test the provider or send a prompt."
+                st.session_state["connections_flash_message"] = "AI settings saved on this computer. Hirondesk did not test the provider or send a prompt."
                 st.rerun()
             except (ValueError, CredentialStoreError) as exc:
                 st.error(str(exc))
@@ -3020,14 +3020,14 @@ def _connections_tab() -> None:
     st.markdown(
         "- **Claude Code account:** only if Claude Code is your selected provider or you use its interactive drafting tools.\n"
         "- **AI API account and key:** only for a remote OpenAI-compatible provider. A local Ollama/LM Studio endpoint needs no account.\n"
-        "- **Reactive Resume:** the CV importer accepts a Reactive Resume JSON export only, so an account may be needed to create that file. Built-in Apply now needs a read-only key and a Full access tracking key; the latter also permits deletion in Reactive Resume. Without those keys, local search and document preparation remain available, but ApplyPath's Apply now runner cannot start.\n"
-        "- **LinkedIn:** only if you choose to download your own Experience/Skills archive; ApplyPath never signs in or fetches your profile.\n"
+        "- **Reactive Resume:** the CV importer accepts a Reactive Resume JSON export only, so an account may be needed to create that file. Built-in Apply now needs a read-only key and a Full access tracking key; the latter also permits deletion in Reactive Resume. Without those keys, local search and document preparation remain available, but Hirondesk's Apply now runner cannot start.\n"
+        "- **LinkedIn:** only if you choose to download your own Experience/Skills archive; Hirondesk never signs in or fetches your profile.\n"
         "- **GitHub:** only if you choose to share a reviewed, question-only contribution with the community. Employer-site sign-ins are handled by you in the visible browser."
     )
 
     with st.container(border=True):
         st.markdown("### Claude Code account")
-        st.write("When Claude Code is selected, structured AI tasks use a one-shot CLI request with tools disabled and session saving off. For tailored documents, ApplyPath can open the selected job’s private workspace in an interactive Terminal window, where Claude Code keeps its normal permission prompts. This optional setup is not required for other AI providers.")
+        st.write("When Claude Code is selected, structured AI tasks use a one-shot CLI request with tools disabled and session saving off. For tailored documents, Hirondesk can open the selected job’s private workspace in an interactive Terminal window, where Claude Code keeps its normal permission prompts. This optional setup is not required for other AI providers.")
         claude_account = settings.get("claude_code_account") if isinstance(settings.get("claude_code_account"), dict) else {}
         with st.form("claude_code_account_metadata"):
             claude_label = st.text_input(
@@ -3067,7 +3067,7 @@ def _connections_tab() -> None:
             if st.button("Open Claude Code sign-in in Terminal", key="connections_open_claude_login", width="stretch"):
                 try:
                     open_claude_login_terminal(database_path().parent)
-                    st.success("Terminal opened. Complete sign-in in Claude Code; ApplyPath will not see or store the sign-in details.")
+                    st.success("Terminal opened. Complete sign-in in Claude Code; Hirondesk will not see or store the sign-in details.")
                 except RuntimeError as exc:
                     st.error(str(exc))
         else:
@@ -3082,8 +3082,8 @@ def _connections_tab() -> None:
     with st.container(border=True):
         st.markdown("### What your selected AI provider does")
         st.markdown(
-        "1. **Structured AI tasks:** job extraction, answer translation, drafting, and review use the provider selected above. Claude Code runs through its local CLI; an OpenAI-compatible service receives a direct request from ApplyPath; a localhost model endpoint can process the request on this computer.\n"
-        "2. **Manual AI work:** create a job brief locally, then download it and upload it to any AI service or local model you choose. This upload happens outside ApplyPath; the brief can contain candidate facts, the posting, and approved answers.\n"
+        "1. **Structured AI tasks:** job extraction, answer translation, drafting, and review use the provider selected above. Claude Code runs through its local CLI; an OpenAI-compatible service receives a direct request from Hirondesk; a localhost model endpoint can process the request on this computer.\n"
+        "2. **Manual AI work:** create a job brief locally, then download it and upload it to any AI service or local model you choose. This upload happens outside Hirondesk; the brief can contain candidate facts, the posting, and approved answers.\n"
         "3. **AI off:** local profile, search, answer-library, and document review tools remain available, and you can prepare files manually. The interactive isolated job workspace and background multi-role draft generation queue currently require Claude Code."
         )
 
@@ -3152,11 +3152,11 @@ def _infrastructure_tab(jobs: list[dict]) -> None:
     if not (rx_key_set and rx_write_key_set):
         with st.expander("Set up Reactive Resume for Apply now (optional)"):
             st.markdown(
-                "**1. Create both keys**  In Reactive Resume, open **Settings → Developer → API keys**. Create a **read-only** key and a **Full access** key named `ApplyPath job tracking`.\n\n"
+                "**1. Create both keys**  In Reactive Resume, open **Settings → Developer → API keys**. Create a **read-only** key and a **Full access** key named `Hirondesk job tracking`.\n\n"
                 "**2. Store them locally**  Put the read-only key in the ignored `.env` file as `RXRESUME_API_KEY=…` and the Full access key as `RXRESUME_WRITE_API_KEY=…`. The `.env` file is plain text: keep it private, never commit it, and do not paste either key into chat or a public issue.\n\n"
-                "**3. Restart ApplyPath**  The built-in Apply now and tracker workflow can then use Reactive Resume. Local search, answers, and document preparation work without these keys."
+                "**3. Restart Hirondesk**  The built-in Apply now and tracker workflow can then use Reactive Resume. Local search, answers, and document preparation work without these keys."
             )
-            st.warning("The Full access key also permits deletion in Reactive Resume. ApplyPath uses it for tracker operations and does not use it to delete, but the key still has that permission.")
+            st.warning("The Full access key also permits deletion in Reactive Resume. Hirondesk uses it for tracker operations and does not use it to delete, but the key still has that permission.")
 
     st.markdown("### Sync progress")
     st.markdown('<div class="autopilot-section-note">Every role is saved on this computer. Select the roles you want to track in Reactive Resume; CV material and local activity stay here.</div>', unsafe_allow_html=True)
@@ -3920,7 +3920,7 @@ def _render_job_card(job: dict, evidence: dict | None = None, *, namespace: str 
             if application_match:
                 if application_match.get("blocked"):
                     if application_match.get("kind") == "rejected":
-                        st.warning("This position was marked rejected. ApplyPath keeps it in the outcomes history and blocks it from future discovery, matching, and application preparation.")
+                        st.warning("This position was marked rejected. Hirondesk keeps it in the outcomes history and blocks it from future discovery, matching, and application preparation.")
                     elif application_match.get("active"):
                         st.warning("Reactive Resume shows this role in an active hiring stage. It cannot be selected again until you close or resolve that application.")
                     elif application_match.get("date_unknown"):
@@ -3951,7 +3951,7 @@ def _render_job_card(job: dict, evidence: dict | None = None, *, namespace: str 
                 if st.button(
                     "Mark rejected",
                     key=_stable_widget_key(f"{namespace}_reject", str(job.get("id") or job.get("url") or title)),
-                    help="Keep this outcome in ApplyPath and mark the matching Reactive Resume entry Not selected.",
+                    help="Keep this outcome in Hirondesk and mark the matching Reactive Resume entry Not selected.",
                 ):
                     try:
                         result = _mark_jobs_rejected([job])
@@ -3961,7 +3961,7 @@ def _render_job_card(job: dict, evidence: dict | None = None, *, namespace: str 
                         if result["rxresume_failed"]:
                             st.warning(f"Marked rejected locally. Reactive Resume needs attention: {result['results'][0]['detail']}")
                         else:
-                            st.success("Marked rejected in ApplyPath and Reactive Resume.")
+                            st.success("Marked rejected in Hirondesk and Reactive Resume.")
                         st.rerun()
             elif rx_sync.get("state") == "failed":
                 st.caption("Rejected locally · Reactive Resume update needs attention")
@@ -4488,7 +4488,7 @@ def _run_python_scan(
 
 
 def _rxresume_news_sync() -> dict:
-    """Bring Reactive Resume into ApplyPath: import roles added there (e.g. on your phone) and apply stage changes."""
+    """Bring Reactive Resume into Hirondesk: import roles added there (e.g. on your phone) and apply stage changes."""
     from application_autopilot import tracker_pull
 
     news: dict = {"new": [], "rejected": [], "other": [], "unlinked": 0, "error": ""}
@@ -4498,8 +4498,8 @@ def _rxresume_news_sync() -> dict:
         if "HTTP 401" in error or "HTTP 403" in error:
             error = ("Reactive Resume did not accept your API key (it may have expired, been deleted, or lack access to Applications). "
                      "In Reactive Resume open Settings → Developer → API keys, create a new key, replace RXRESUME_API_KEY in the .env file "
-                     "in the ApplyPath folder and restart ApplyPath. If reading still fails, also add a Full access key named "
-                     "`ApplyPath job tracking` as RXRESUME_WRITE_API_KEY: ApplyPath then uses it to read your Applications.")
+                     "in the Hirondesk folder and restart Hirondesk. If reading still fails, also add a Full access key named "
+                     "`Autopilot job tracking` as RXRESUME_WRITE_API_KEY: Hirondesk then uses it to read your Applications.")
         news["error"] = error
         return news
     data_dir = database_path().parent
@@ -4979,7 +4979,7 @@ def _discovery_workspace_tab(rx_snapshot: dict, local_jobs: list[dict], later_en
     if "HiringCafe read-only search" in chosen_sources:
         st.caption("HiringCafe allows one Python search per selected phrase; this scan caps it at 5 phrases.")
     if "EnglishJobs.de public search" in chosen_sources:
-        st.caption("EnglishJobs.de covers Germany only; remote-tag results are Germany listings, not a full Europe/worldwide search. Its automatic filtering can be noisy, so review the employer page. It reads up to 12 selected phrases per scan (30 cards per phrase); click-through links open in your browser and are not fetched by ApplyPath.")
+        st.caption("EnglishJobs.de covers Germany only; remote-tag results are Germany listings, not a full Europe/worldwide search. Its automatic filtering can be noisy, so review the employer page. It reads up to 12 selected phrases per scan (30 cards per phrase); click-through links open in your browser and are not fetched by Hirondesk.")
 
     scan_col, scan_help = st.columns([1, 3], vertical_alignment="center")
     if scan_col.button("Run Python scan", type="primary", disabled=not selected_terms or not chosen_sources or (needs_location and not selected_places), width="stretch"):
@@ -5568,7 +5568,7 @@ def _pipeline_board_tab(jobs: list[dict], hidden_duplicates: list[dict] | None =
         st.caption("“Advance one step” moves New → Review → Shortlisted → Preparing → Ready for review. Applied and closed roles need deliberate handling.")
     if linkless_history:
         _linkless_history_section(linkless_history)
-    st.caption("Record an application only after you sent it on the employer's site: open the job card → Application history. ApplyPath never submits for you.")
+    st.caption("Record an application only after you sent it on the employer's site: open the job card → Application history. Hirondesk never submits for you.")
     _render_hidden_duplicate_list(hidden_duplicates or [], "pipeline")
 
 
@@ -5758,7 +5758,7 @@ def _source_adapter_cards() -> None:
 
 
 def _application_desk_tab(jobs: list[dict]) -> None:
-    st.caption("Choose one shortlisted role. ApplyPath opens the employer site in a visible browser, fills only your confirmed contact details, "
+    st.caption("Choose one shortlisted role. Hirondesk opens the employer site in a visible browser, fills only your confirmed contact details, "
                "uploads the PDFs you choose and waits for your final review. You press Submit yourself.")
     jobs = [job for job in jobs if job.get("status") not in {"rejected", "not_interested", "closed"}]
     data_dir = database_path().parent
@@ -5805,8 +5805,8 @@ def _application_desk_tab(jobs: list[dict]) -> None:
 
     with st.expander("Set up the one-time pieces", expanded=not profile_ready or not browser_status["available"]):
         st.markdown(
-            "1. Add your name, email and any contact links you want reused under **Contact details for application forms** above (or run `applypath apply profile setup` in Terminal).\n"
-            "2. From the ApplyPath folder, run `./install.sh` once to install browser support. If the browser status above says macOS 13 has no supported browser, install Google Chrome or update macOS, then restart ApplyPath.\n"
+            "1. Add your name, email and any contact links you want reused under **Contact details for application forms** above (or run `hirondesk apply profile setup` in Terminal).\n"
+            "2. From the Hirondesk folder, run `./install.sh` once to install browser support. If the browser status above says macOS 13 has no supported browser, install Google Chrome or update macOS, then restart Hirondesk.\n"
             "3. Run `application-autopilot rx resumes` and `application-autopilot rx letters`. Copy the ID of the exact documents you want to send.\n"
             "4. Select one job card below. Use the command shown for that job. The command asks for confirmation before it syncs that posting, prepares documents or opens the employer page."
         )
@@ -6006,7 +6006,7 @@ def _application_desk_tab(jobs: list[dict]) -> None:
                 language="bash",
             )
             if claude_code_path():
-                st.caption("The launch button opens the unmodified Claude Code CLI from this isolated job workspace. Its default permission prompts remain enabled, and ApplyPath strips API-key environment variables from the launched process.")
+                st.caption("The launch button opens the unmodified Claude Code CLI from this isolated job workspace. Its default permission prompts remain enabled, and Hirondesk strips API-key environment variables from the launched process.")
                 allow_workspace = st.checkbox(
                     "I reviewed the brief and allow Claude Code to read and write files in this selected job workspace",
                     key=f"allow_claude_workspace_{job_id}_{workspace_dir.name}",
@@ -6073,7 +6073,7 @@ def _application_desk_tab(jobs: list[dict]) -> None:
     st.markdown("### Your next step")
     if not profile_ready:
         st.warning("Add your name and email first. The setup asks for contact details once and keeps them on this computer.")
-        web_pages.command_block(SimpleNamespace(project_root=PROJECT_ROOT), "applypath apply profile setup", key=f"desk_profile_setup_{job_id}", interactive=True, title="Contact profile setup")
+        web_pages.command_block(SimpleNamespace(project_root=PROJECT_ROOT), "hirondesk apply profile setup", key=f"desk_profile_setup_{job_id}", interactive=True, title="Contact profile setup")
     st.markdown(f"**{html_lib.escape(str(job.get('title') or 'Untitled role'))}** at **{html_lib.escape(str(job.get('company') or 'Company not listed'))}**")
     if not os.environ.get("RXRESUME_API_KEY") or not os.environ.get("RXRESUME_WRITE_API_KEY"):
         st.warning("Reactive Resume read and application-tracking keys must be available in the project .env before this flow can start.")
@@ -6107,13 +6107,13 @@ def _application_desk_tab(jobs: list[dict]) -> None:
             f"**2 · Follow any extra safety prompts.** If Terminal asks `LINK DOCS {job_id}`, confirm adding the selected PDFs to the existing Saved RxResume entry. If it finds one clear Apply action, check the employer website it prints before typing `OPEN APPLICATION {job_id}`. `FILL {job_id}` fills only empty, clearly labelled contact fields. `ATTACH {job_id}` adds the selected PDFs to the employer’s form; if you skip it, attach them yourself in the browser."
         )
         st.markdown(
-            f"**3 · Work in the visible employer browser.** Sign in yourself if needed. When asked, press Return after the application form is open so ApplyPath can inspect it. Complete missing fields, legal choices and verification steps yourself. A new question pauses the run and is added to the Answer library; answer and approve it there before starting this job again."
+            f"**3 · Work in the visible employer browser.** Sign in yourself if needed. When asked, press Return after the application form is open so Hirondesk can inspect it. Complete missing fields, legal choices and verification steps yourself. A new question pauses the run and is added to the Answer library; answer and approve it there before starting this job again."
         )
         st.markdown(
             f"**4 · Submit only after your final review.** At the final review prompt, check the employer, role, website, every answer and both files. If RxResume has saved answer drafts, enter them on the employer site first, then type `ANSWERS SENT {job_id}` when asked. The final `SUBMIT {job_id}` prompt is the one that authorizes clicking the employer’s Submit button."
         )
         st.markdown(
-            "**How to read the ending:** `Employer confirmation detected` means the submission was confirmed and ApplyPath updated the same RxResume entry to Applied, then checked its attachments. `The submission result is uncertain` means check the employer site or email and do not submit again yet; RxResume stays Saved. `Reactive Resume needs attention` means the employer submission was confirmed but the tracker update needs repair; use the job-specific `applypath apply sync` command shown in Terminal. If Terminal says the run stopped or no employer page was opened, no employer application was submitted by this run."
+            "**How to read the ending:** `Employer confirmation detected` means the submission was confirmed and Hirondesk updated the same RxResume entry to Applied, then checked its attachments. `The submission result is uncertain` means check the employer site or email and do not submit again yet; RxResume stays Saved. `Reactive Resume needs attention` means the employer submission was confirmed but the tracker update needs repair; use the job-specific `hirondesk apply sync` command shown in Terminal. If Terminal says the run stopped or no employer page was opened, no employer application was submitted by this run."
         )
     st.button("Open your permanent answer library", on_click=_navigate, args=("Answer library",), key="application_desk_open_answer_library")
 
@@ -6131,8 +6131,8 @@ def _workflow_guide_tab() -> None:
         with st.expander("Only if this computer has not been set up for the browser flow yet"):
             st.markdown("If browser-assisted applications are unavailable or the dashboard asks you to refresh browser support, rerun the installer:")
             st.code(f'cd "{PROJECT_ROOT}"\n./install.sh', language="bash")
-            web_pages.command_block(SimpleNamespace(project_root=PROJECT_ROOT), "applypath apply profile setup", key="guide_profile_setup", interactive=True, title="Contact profile setup")
-            st.caption("On macOS 13, if Playwright cannot install Chromium, ApplyPath can use Google Chrome when it is installed. Otherwise the dashboard will explain that browser-assisted applications are unavailable. The private contact setup is needed before an application and can be edited locally. Use only the exact job-specific command shown in the dashboard.")
+            web_pages.command_block(SimpleNamespace(project_root=PROJECT_ROOT), "hirondesk apply profile setup", key="guide_profile_setup", interactive=True, title="Contact profile setup")
+            st.caption("On macOS 13, if Playwright cannot install Chromium, Hirondesk can use Google Chrome when it is installed. Otherwise the dashboard will explain that browser-assisted applications are unavailable. The private contact setup is needed before an application and can be edited locally. Use only the exact job-specific command shown in the dashboard.")
 
     st.markdown("### The complete path")
     steps = [
@@ -6169,12 +6169,12 @@ def _workflow_guide_tab() -> None:
         (
             "02 · Confirm your profile and connections",
             "Use **Candidate profile** to choose English or German and review your experience, language levels and editable skill phrases. Use **Sources & settings** for search terms, boards and feeds. Use **Connections** and **System & sync** to check account links.",
-            "Before an application, the private contact profile needs your name and email. If it is not ready, the Application desk shows the Terminal command `applypath apply profile setup`. Contact details are stored locally by default. When you approve an employer form or submission, the selected answers and documents are sent to that employer. Reactive Resume receives only the tracker entry and the PDFs you chose for that role, never your answer library.",
+            "Before an application, the private contact profile needs your name and email. If it is not ready, the Application desk shows the Terminal command `hirondesk apply profile setup`. Contact details are stored locally by default. When you approve an employer form or submission, the selected answers and documents are sent to that employer. Reactive Resume receives only the tracker entry and the PDFs you chose for that role, never your answer library.",
         ),
         (
             "03 · Find jobs with Python",
             "Open **Discover jobs**, choose a city, country, regional remote, or worldwide remote scope, enter a location when needed, then select your role phrases and any CV skills/software. Choose sources and press **Run Python scan**. Searches run only when you press the button.",
-            "Python reads selected public APIs, company boards, feeds and EnglishJobs.de listings. For Google or another portal, open its search page, copy original employer posting URLs into the multi-link table under Discover jobs, and choose AI scrape. Python checks robots.txt and fetches permitted public pages; with your consent, the selected AI provider extracts the employer, title, location, work setup, employment type, date and description. Each click handles up to 15 links, one at a time with a short pause, and the next click continues the queue. Claude Code uses your signed-in Claude account; an OpenAI-compatible provider uses the configured endpoint and may require its own key. Results are previews until you select cards and add them to the pipeline or shortlist. ApplyPath does not scrape Google's result page.",
+            "Python reads selected public APIs, company boards, feeds and EnglishJobs.de listings. For Google or another portal, open its search page, copy original employer posting URLs into the multi-link table under Discover jobs, and choose AI scrape. Python checks robots.txt and fetches permitted public pages; with your consent, the selected AI provider extracts the employer, title, location, work setup, employment type, date and description. Each click handles up to 15 links, one at a time with a short pause, and the next click continues the queue. Claude Code uses your signed-in Claude account; an OpenAI-compatible provider uses the configured endpoint and may require its own key. Results are previews until you select cards and add them to the pipeline or shortlist. Hirondesk does not scrape Google's result page.",
         ),
         (
             "04 · Review and organize roles",
@@ -6194,7 +6194,7 @@ def _workflow_guide_tab() -> None:
         (
             "07 · Save reviewed PDFs",
             "In **Application desk**, upload the reviewed resume PDF and, if you created one, the reviewed motivation-letter PDF. Click **Save reviewed PDFs locally**. The page then shows the exact command for this job.",
-            "The local copies stay private in the ApplyPath data folder. When you run the command, ApplyPath attaches those PDFs (and selected Reactive Resume document IDs when used) to that job's Saved Reactive Resume entry and reads the entry back to verify the files. It will not replace a conflicting existing attachment; it stops and asks you to review that tracker record.",
+            "The local copies stay private in the Hirondesk data folder. When you run the command, Hirondesk attaches those PDFs (and selected Reactive Resume document IDs when used) to that job's Saved Reactive Resume entry and reads the entry back to verify the files. It will not replace a conflicting existing attachment; it stops and asks you to review that tracker record.",
         ),
         (
             "08 · Start one application from Terminal",
@@ -6204,7 +6204,7 @@ def _workflow_guide_tab() -> None:
         (
             "09 · Finish and verify tracking",
             "Complete the employer form. If an unfamiliar question appears, answer it in the library and get it approved before restarting. Review the final page, role, website and files. Type `SUBMIT JOB_ID` only when you want to submit.",
-            "After a clear employer confirmation, ApplyPath records the attempt locally, moves the same Reactive Resume entry from Saved to Applied, then reads it back and verifies that the resume and (if supplied) motivation letter are still attached. The final tracker record therefore contains both the outcome and the tailored application documents. If confirmation is unclear, the local record is marked uncertain and RxResume stays Saved; check the employer site or email before resolving it. The Application desk shows commands to sync a confirmed result if the tracker update needs attention.",
+            "After a clear employer confirmation, Hirondesk records the attempt locally, moves the same Reactive Resume entry from Saved to Applied, then reads it back and verifies that the resume and (if supplied) motivation letter are still attached. The final tracker record therefore contains both the outcome and the tailored application documents. If confirmation is unclear, the local record is marked uncertain and RxResume stays Saved; check the employer site or email before resolving it. The Application desk shows commands to sync a confirmed result if the tracker update needs attention.",
         ),
     ]
     for title, user_action, system_action in guide_steps:
@@ -6239,7 +6239,7 @@ def _workflow_guide_tab() -> None:
     st.markdown("### Where to find things in this workspace")
     workspace_rows = [
         {"Section": "Home", "Tab": "Command center", "Purpose": "Today's focus: roles to triage, follow-ups, deadlines, interviews, integrity warnings, funnel and best next roles."},
-        {"Section": "Home", "Tab": "Command center → How ApplyPath works", "Purpose": "A plain-language map of the full process, dashboard pages, tools and color signals."},
+        {"Section": "Home", "Tab": "Command center → How Hirondesk works", "Purpose": "A plain-language map of the full process, dashboard pages, tools and color signals."},
         {"Section": "Find", "Tab": "Discover jobs", "Purpose": "Select location, search phrases, skills, public sources and job cards."},
         {"Section": "Find", "Tab": "Discover jobs → Saved for later", "Purpose": "Postings you found but are not ready to decide on: kept out of every working list, with a reminder date and a note, until you bring them back or drop them."},
         {"Section": "Find", "Tab": "Rank & shortlist", "Purpose": "Ranked list or job cards with CV evidence; transparent review-priority score, deal-breakers, language gate, deadlines and posting integrity; batch shortlist."},
@@ -6327,7 +6327,7 @@ def _current_page() -> str:
 def _sidebar(page: str, jobs: list[dict], hidden_duplicates: list[dict], counts: dict, badges: dict[str, int]) -> None:
     with st.sidebar:
         st.markdown(
-            '<div class="ap-brand"><div class="ap-brand-mark">🧭</div><div><div class="ap-brand-name">ApplyPath</div>'
+            '<div class="ap-brand"><div class="ap-brand-mark">🧭</div><div><div class="ap-brand-name">Hirondesk</div>'
             '<div class="ap-brand-sub">Free · runs on your computer</div></div></div>',
             unsafe_allow_html=True,
         )
@@ -6383,13 +6383,13 @@ def _installed_release() -> str | None:
 
 
 def _update_button(tag: str, key: str) -> None:
-    """Install `tag` in place: a terminal window opens, stops this page, updates and restarts ApplyPath."""
+    """Install `tag` in place: a terminal window opens, stops this page, updates and restarts Hirondesk."""
     allowed, reason = self_update.can_update(PROJECT_ROOT)
     if st.button(f"Update to {tag}", type="primary", key=key, disabled=not allowed, help=reason or None):
         try:
             self_update.start(PROJECT_ROOT, database_path().parent, tag, installed=_installed_release())
         except self_update.UpdateError as exc:
-            st.error(f"{exc} You can update by hand in a terminal, in the ApplyPath folder:")
+            st.error(f"{exc} You can update by hand in a terminal, in the Hirondesk folder:")
             st.code(self_update.manual_steps(tag), language=None)
         else:
             st.session_state["update_started"] = tag
@@ -6397,10 +6397,10 @@ def _update_button(tag: str, key: str) -> None:
 
 
 def _sidebar_footer() -> None:
-    """Bottom of the sidebar: which version runs, check for a new one, and stop ApplyPath."""
+    """Bottom of the sidebar: which version runs, check for a new one, and stop Hirondesk."""
     installed = _installed_release()
     st.divider()
-    st.caption(f"ApplyPath {installed}" if installed else "ApplyPath · development copy")
+    st.caption(f"Hirondesk {installed}" if installed else "Hirondesk · development copy")
     actions = st.container(horizontal=True)
     if installed and actions.button("Check for updates", key="sidebar_check_updates"):
         state = app_update.check(database_path().parent, force=True)
@@ -6410,7 +6410,7 @@ def _sidebar_footer() -> None:
         if state["error"]:
             st.session_state["sidebar_update_message"] = state["error"]
         elif missed:
-            st.session_state["sidebar_update_message"] = f"ApplyPath {missed[0]['tag']} is out: see the banner above."
+            st.session_state["sidebar_update_message"] = f"Hirondesk {missed[0]['tag']} is out: see the banner above."
         else:
             st.session_state["sidebar_update_message"] = "You have the latest version."
         st.rerun()
@@ -6420,7 +6420,7 @@ def _sidebar_footer() -> None:
     if message:
         st.caption(message)
     if st.session_state.get("confirm_quit"):
-        st.caption("Stop ApplyPath? Unsaved text in open forms is lost.")
+        st.caption("Stop Hirondesk? Unsaved text in open forms is lost.")
         confirm = st.container(horizontal=True)
         if confirm.button("Stop", type="primary", key="sidebar_quit_confirm"):
             st.session_state["quitting"] = True
@@ -6432,8 +6432,8 @@ def _sidebar_footer() -> None:
 
 def _stopped_page() -> None:
     """Shown after Stop; the dashboard process ends a moment later, so the page can still render."""
-    st.markdown("## ApplyPath is stopped")
-    st.write("You can close this tab. To start ApplyPath again, use ApplyPath.command (macOS), run.sh or run.ps1.")
+    st.markdown("## Hirondesk is stopped")
+    st.write("You can close this tab. To start Hirondesk again, use Hirondesk.command (macOS), run.sh or run.ps1.")
     threading.Timer(1.0, os.kill, (os.getpid(), signal.SIGTERM)).start()
 
 
@@ -6450,8 +6450,8 @@ def _update_started_notice() -> bool:
     tag = st.session_state.get("update_started")
     if tag:
         st.success(
-            f"Updating to ApplyPath {tag} in the window that just opened. This page stops in a moment; "
-            "ApplyPath reopens in your browser when the update is done. Your data is not touched."
+            f"Updating to Hirondesk {tag} in the window that just opened. This page stops in a moment; "
+            "Hirondesk reopens in your browser when the update is done. Your data is not touched."
         )
     return bool(tag)
 
@@ -6466,9 +6466,9 @@ def _update_banner() -> None:
     manual = bool(st.session_state.get("manual_update_check"))  # "Check for updates" in the sidebar
     if choice not in {"on", "off"} and not manual:
         with st.container(border=True):
-            st.markdown("**Get new versions of ApplyPath?**")
+            st.markdown("**Get new versions of Hirondesk?**")
             st.caption(
-                "Once a day ApplyPath can ask GitHub whether a newer release is out. The request contains nothing about "
+                "Once a day Hirondesk can ask GitHub whether a newer release is out. The request contains nothing about "
                 "you or your job search (GitHub sees your IP address, like any website you open). You can change this "
                 "later in Sources & settings."
             )
@@ -6489,7 +6489,7 @@ def _update_banner() -> None:
     if not missed or st.session_state.get("update_later") == missed[0]["tag"]:
         return
     with st.container(border=True):
-        st.markdown(f"**ApplyPath {missed[0]['tag']} is out** (you have {installed}).")
+        st.markdown(f"**Hirondesk {missed[0]['tag']} is out** (you have {installed}).")
         actions = st.container(horizontal=True)
         with actions:
             _update_button(missed[0]["tag"], "update_banner_button")
@@ -6511,7 +6511,7 @@ def _updates_settings_section() -> None:
         return
     settings = _load_local_settings()
     enabled = st.toggle("Check GitHub for a new version once a day", value=settings.get("update_check") == "on",
-                        help="Asks GitHub's public API for the latest ApplyPath releases. Nothing about you is sent.")
+                        help="Asks GitHub's public API for the latest Hirondesk releases. Nothing about you is sent.")
     if enabled != (settings.get("update_check") == "on"):
         settings["update_check"] = "on" if enabled else "off"
         _save_local_settings(settings)
@@ -6522,19 +6522,19 @@ def _updates_settings_section() -> None:
     if _update_started_notice():
         return
     if missed:
-        st.info(f"ApplyPath {missed[0]['tag']} is out (you have {installed}).")
+        st.info(f"Hirondesk {missed[0]['tag']} is out (you have {installed}).")
         _update_button(missed[0]["tag"], "update_settings_button")
     elif state["checked_at"]:
-        st.caption(f"You have ApplyPath {installed}, the latest release.")
+        st.caption(f"You have Hirondesk {installed}, the latest release.")
     else:
-        st.caption(f"You have ApplyPath {installed}. Not checked yet.")
+        st.caption(f"You have Hirondesk {installed}. Not checked yet.")
     if state["checked_at"]:
         st.caption("Last checked " + datetime.fromtimestamp(state["checked_at"]).strftime("%d.%m.%Y %H:%M") + ".")
     if state["error"]:
         st.caption(state["error"] + " The last known answer is kept.")
     if state["releases"]:
         latest = state["releases"][0]
-        with st.expander(f"What's new in ApplyPath {latest['tag']}"):
+        with st.expander(f"What's new in Hirondesk {latest['tag']}"):
             st.markdown(app_update.whats_new([latest]))
 
 
@@ -6552,7 +6552,7 @@ def main() -> None:
         _install_project_skills(PROJECT_ROOT)
     except Exception:
         pass
-    st.set_page_config(page_title="ApplyPath", page_icon="🧭", layout="wide", initial_sidebar_state="expanded")
+    st.set_page_config(page_title="Hirondesk", page_icon="🧭", layout="wide", initial_sidebar_state="expanded")
     _apply_theme()
     if st.session_state.get("quitting"):
         _stopped_page()

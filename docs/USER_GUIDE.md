@@ -1,16 +1,16 @@
-# ApplyPath user guide
+# Hirondesk user guide
 
 ## Accounts and AI options
 
-ApplyPath is free and runs on your computer. The local job tracker, search settings, private answer library, and manual document preparation do not require accounts. If Claude Code is installed, ApplyPath uses it; otherwise AI starts off. The built-in full-CV importer accepts a Reactive Resume JSON export only, so you may need an account to create that file. The built-in **Apply now** and tracker workflow requires a Reactive Resume account plus a read-only API key and a Full access tracking key. That Full access key can delete data in Reactive Resume, even though ApplyPath does not use it to delete. Without those keys, local search, private answers, and document preparation still work; the built-in Apply now runner does not. For AI, choose Claude Code, a remote OpenAI-compatible provider, a compatible local model service, or AI off. A remote API may require its own provider account and key. GitHub is only needed if you manually submit a community question contribution. ApplyPath does not sign in to LinkedIn; you may download your own LinkedIn data for local review. Employer websites may require their own sign-in.
+Hirondesk is free and runs on your computer. The local job tracker, search settings, private answer library, and manual document preparation do not require accounts. If Claude Code is installed, Hirondesk uses it; otherwise AI starts off. The built-in full-CV importer accepts a Reactive Resume JSON export only, so you may need an account to create that file. The built-in **Apply now** and tracker workflow requires a Reactive Resume account plus a read-only API key and a Full access tracking key. That Full access key can delete data in Reactive Resume, even though Hirondesk does not use it to delete. Without those keys, local search, private answers, and document preparation still work; the built-in Apply now runner does not. For AI, choose Claude Code, a remote OpenAI-compatible provider, a compatible local model service, or AI off. A remote API may require its own provider account and key. GitHub is only needed if you manually submit a community question contribution. Hirondesk does not sign in to LinkedIn; you may download your own LinkedIn data for local review. Employer websites may require their own sign-in.
 
-Claude Code sends prompts to an AI service for processing. For other remote providers, ApplyPath sends selected prompt content to the configured endpoint. A local endpoint is only private to this computer if the model service does not relay requests elsewhere. Review the content and provider terms before using AI.
+Claude Code sends prompts to an AI service for processing. For other remote providers, Hirondesk sends selected prompt content to the configured endpoint. A local endpoint is only private to this computer if the model service does not relay requests elsewhere. Review the content and provider terms before using AI.
 
 ## 1. Prepare a truthful profile
 
-Start in Candidate profile. Upload your complete Reactive Resume JSON export, then review every role, date, skill, language, and achievement. This is the only CV file import format currently supported. ApplyPath does not fetch or import LinkedIn profiles or archives. You can download your own LinkedIn Experience and Skills data, review it locally, add accurate roles to your CV, and update skill phrases in ApplyPath; the optional LinkedIn URL is only a local reference. Confirm each skill and remove anything stale or inaccurate. Never enter a LinkedIn password or session cookie into ApplyPath.
+Start in Candidate profile. Upload your complete Reactive Resume JSON export, then review every role, date, skill, language, and achievement. This is the only CV file import format currently supported. Hirondesk does not fetch or import LinkedIn profiles or archives. You can download your own LinkedIn Experience and Skills data, review it locally, add accurate roles to your CV, and update skill phrases in Hirondesk; the optional LinkedIn URL is only a local reference. Confirm each skill and remove anything stale or inaccurate. Never enter a LinkedIn password or session cookie into Hirondesk.
 
-The profile setup guide is in PROFILE_SETUP.md. Keep the original CV and any LinkedIn export in a private local folder. ApplyPath stores its imported CV in its local data folder; do not put original documents, exports, or personal answers in the project folder or public Git repository.
+The profile setup guide is in PROFILE_SETUP.md. Keep the original CV and any LinkedIn export in a private local folder. Hirondesk stores its imported CV in its local data folder; do not put original documents, exports, or personal answers in the project folder or public Git repository.
 
 ## 2. Configure the search
 
@@ -28,7 +28,7 @@ An angle changes framing and order only. It cannot add experience, qualification
 
 ## 4. Review questions and prepare materials
 
-The Answer library is private to your local ApplyPath data. Add a question, write your own answer, and approve it only after checking it. Unknown questions are saved for your review. ApplyPath may reuse only an exact approved answer; it does not invent an answer for a new question.
+The Answer library is private to your local Hirondesk data. Add a question, write your own answer, and approve it only after checking it. Unknown questions are saved for your review. Hirondesk may reuse only an exact approved answer; it does not invent an answer for a new question.
 
 Select one job, check the posting, and prepare the CV and letter. Review all claims and documents before saving them. Structured AI actions use the provider selected in Setup → Connections. The AI brief is created locally; downloading it does not send it anywhere. Uploading the brief and candidate files to an AI site is a separate action that can share candidate facts, the job posting, and approved answers with that service. Review the files and provider terms first.
 
@@ -40,8 +40,8 @@ Before each submission, review the employer, role, website, files, and answers. 
 
 ## 6. Understand network use
 
-ApplyPath has no analytics or telemetry and does not send local data to an ApplyPath server. Public job searches, employer pages, submissions, AI requests, and the optional Reactive Resume tracker use the network when you invoke them. See NETWORK_BEHAVIOR.md for exactly what each action sends and for offline limits.
+Hirondesk has no analytics or telemetry and does not send local data to an Hirondesk server. Public job searches, employer pages, submissions, AI requests, and the optional Reactive Resume tracker use the network when you invoke them. See NETWORK_BEHAVIOR.md for exactly what each action sends and for offline limits.
 
-In the Answer library or interview question bank, **Share generic question wording** creates a question-only JSON download from questions you select and review. Unknown custom category labels become `Other`; the preview shows the exact exported content. For one question, use GitHub's **New reusable question** issue form. For a group, open a pull request adding reviewed entries to `data/questions/public_seed.json` using `data/questions/schema.json`. ApplyPath does not upload it. The export excludes answers and private metadata; review the wording carefully before submitting it. A GitHub account is needed only for this optional step.
+In the Answer library or interview question bank, **Share generic question wording** creates a question-only JSON download from questions you select and review. Unknown custom category labels become `Other`; the preview shows the exact exported content. For one question, use GitHub's **New reusable question** issue form. For a group, open a pull request adding reviewed entries to `data/questions/public_seed.json` using `data/questions/schema.json`. Hirondesk does not upload it. The export excludes answers and private metadata; review the wording carefully before submitting it. A GitHub account is needed only for this optional step.
 
 New installations do not start background tracker polling. A tracker schedule must be enabled explicitly.

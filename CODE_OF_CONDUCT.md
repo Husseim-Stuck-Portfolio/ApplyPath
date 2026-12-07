@@ -1,6 +1,6 @@
 # Code of Conduct
 
-We are committed to making participation in the ApplyPath community welcoming, respectful, and harassment-free for everyone.
+We are committed to making participation in the Hirondesk community welcoming, respectful, and harassment-free for everyone.
 
 Be respectful and constructive. Focus criticism on ideas and work, not people. Protect other people's privacy. Do not post personal job-search data, private application material, or credentials.
 

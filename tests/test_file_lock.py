@@ -78,7 +78,7 @@ class FileLockTests(unittest.TestCase):
         self.assertFalse(file_lock.process_alive(0))
 
     def test_no_signal_zero_checks_left(self) -> None:
-        # On Windows os.kill(pid, 0) sends Ctrl+C to the console and stops ApplyPath itself.
+        # On Windows os.kill(pid, 0) sends Ctrl+C to the console and stops Hirondesk itself.
         source = Path(__file__).resolve().parents[1] / "src" / "application_autopilot"
         offenders = [path.name for path in source.glob("*.py") if path.name != "file_lock.py" and "os.kill(" in path.read_text(encoding="utf-8")]
         self.assertEqual(offenders, [])

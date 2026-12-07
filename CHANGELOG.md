@@ -4,6 +4,8 @@ Notable project changes are recorded here. Each version is published as a GitHub
 
 ## Unreleased
 
+- **Renamed** ApplyPath to **Hirondesk**: the app, the GitHub repository, the `hirondesk` command and the macOS launcher (`Hirondesk.command`). The `applypath` command, an existing `ApplyPath.command`, and `APPLYPATH_AI_API_KEY` / `APPLYPATH_COMMUNITY_*` in `.env` keep working. Your data folder and settings are unchanged.
+- **Fixed** the Reactive Resume message that named the tracker key `ApplyPath job tracking`; the key is `Autopilot job tracking`.
 - **Removed** the optional Cloudflare/Supabase cloud copy of job records, the `cloud sync` command and `doctor --retry-sync`. Reactive Resume sync no longer waits for a cloud copy. The Infrastructure page is now **System & sync**.
 - **Fixed** the Answer library AI buttons: Claude Code is used automatically when installed, buttons say "AI" instead of "AI disabled", and a greyed-out button now explains how to switch AI on.
 - **Added** a "free and runs on your computer" note at the top of the Command center, a short guide to switch on AI (Claude Code or a free local model) and an invitation to a free Reactive Resume account.

@@ -1,10 +1,10 @@
-"""Share interview and application *questions* with the ApplyPath community, and get theirs.
+"""Share interview and application *questions* with the Hirondesk community, and get theirs.
 
 Only question wording, language and category are ever sent: never answers, aliases,
 employers, dates, links, notes or profile data (``community_contributions`` builds that
 question-only payload and blocks e-mail addresses, phone numbers, paths and links).
 
-The shared list lives in a Supabase project run by the ApplyPath creators. Users need no
+The shared list lives in a Supabase project run by the Hirondesk creators. Users need no
 account: the app uses the project's public (publishable) key, and the database only lets
 that key *add* pending questions and *read* approved ones (see community/supabase_setup.sql).
 A weekly GitHub Action copies approved questions into data/questions/public_seed.json, so
@@ -31,7 +31,7 @@ TABLE = "community_questions"
 TIMEOUT_SECONDS = 20
 SLEEPING_MESSAGE = (
     "The community server is taking a break right now (free servers pause after a week without use, "
-    "and the ApplyPath team wakes it up again). Nothing was lost: your questions are still on this computer. "
+    "and the Hirondesk team wakes it up again). Nothing was lost: your questions are still on this computer. "
     "Please try again later."
 )
 
@@ -46,8 +46,11 @@ def configuration() -> tuple[str, str]:
         stored = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         stored = {}
-    url = (os.environ.get("APPLYPATH_COMMUNITY_URL") or str(stored.get("supabase_url") or "")).strip().rstrip("/")
-    key = (os.environ.get("APPLYPATH_COMMUNITY_KEY") or str(stored.get("publishable_key") or "")).strip()
+    # APPLYPATH_* are the names from before the rename to Hirondesk; existing .env files keep working.
+    url = (os.environ.get("HIRONDESK_COMMUNITY_URL") or os.environ.get("APPLYPATH_COMMUNITY_URL")
+           or str(stored.get("supabase_url") or "")).strip().rstrip("/")
+    key = (os.environ.get("HIRONDESK_COMMUNITY_KEY") or os.environ.get("APPLYPATH_COMMUNITY_KEY")
+           or str(stored.get("publishable_key") or "")).strip()
     if url:
         parsed = urlsplit(url)
         local_test = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"}  # a local Supabase for development
@@ -62,7 +65,7 @@ def is_configured() -> bool:
 
 
 def _headers(key: str) -> dict[str, str]:
-    headers = {"apikey": key, "Accept": "application/json", "Content-Type": "application/json", "User-Agent": "ApplyPath"}
+    headers = {"apikey": key, "Accept": "application/json", "Content-Type": "application/json", "User-Agent": "Hirondesk"}
     if key.startswith("eyJ"):  # a legacy "anon" JWT also goes in Authorization; new sb_publishable_ keys do not
         headers["Authorization"] = "Bearer " + key
     return headers
@@ -71,7 +74,7 @@ def _headers(key: str) -> dict[str, str]:
 def _request(method: str, path: str, body=None, extra_headers: dict | None = None) -> tuple[int, bytes]:
     url, key = configuration()
     if not (url and key):
-        raise CommunityError("Community sharing is not set up in this copy of ApplyPath yet.")
+        raise CommunityError("Community sharing is not set up in this copy of Hirondesk yet.")
     data = json.dumps(body).encode("utf-8") if body is not None else None
     request = Request(f"{url}/rest/v1/{path}", data=data, method=method, headers=_headers(key) | (extra_headers or {}))
     try:

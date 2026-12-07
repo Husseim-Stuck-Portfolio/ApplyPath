@@ -789,5 +789,5 @@ class PostingNoteTests(unittest.TestCase):
         self.assertTrue(client.append_notes("app", note))
         self.assertLessEqual(len(state["notes"]), NOTES_LIMIT)
         self.assertTrue(state["notes"].startswith("<p>older notes"))
-        self.assertIn("<p>Applied 2026-11-27 · recorded by ApplyPath</p>", state["notes"])
+        self.assertIn("<p>Applied 2026-11-27 · recorded by Hirondesk</p>", state["notes"])
         self.assertIn("shortened", state["notes"])

@@ -2,5 +2,5 @@
 gatherUsageStats = false
 
 [client]
-# Hide Streamlit's Deploy button and developer menu: ApplyPath is meant to run locally only.
+# Hide Streamlit's Deploy button and developer menu: Hirondesk is meant to run locally only.
 toolbarMode = "minimal"

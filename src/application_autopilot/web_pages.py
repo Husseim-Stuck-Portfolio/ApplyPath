@@ -273,7 +273,7 @@ def ghost_pill(job: dict, marks: dict | None = None, log: dict | None = None) ->
 
 
 def rxresume_sync_bar(project_root, key: str) -> None:
-    """Reactive Resume → ApplyPath stage sync: status, Sync now, schedule settings and the latest changes."""
+    """Reactive Resume → Hirondesk stage sync: status, Sync now, schedule settings and the latest changes."""
     from application_autopilot import tracker_pull
 
     state = tracker_pull.load_state()
@@ -485,7 +485,7 @@ def followup_rows(jobs: list[dict]) -> list[dict]:
 # ---------------------------------------------------------------- Command center
 def free_and_local_banner() -> None:
     st.success(
-        "**ApplyPath is free and runs on your computer.** No ApplyPath account, no subscription, no ApplyPath server: "
+        "**Hirondesk is free and runs on your computer.** No Hirondesk account, no subscription, no Hirondesk server: "
         "your jobs, CV and answers are saved in a folder on this computer. Data leaves it only when you choose an action "
         "that needs it, such as searching a job board, asking your AI, or updating your Reactive Resume tracker.",
         icon="🆓",
@@ -501,7 +501,7 @@ def local_ai_setup_card(ctx) -> None:
         return
     with st.container(border=True):
         st.markdown("#### 🤖 Switch on AI (optional, takes about 5 minutes)")
-        st.caption("ApplyPath does not use an API key or an ApplyPath AI server. It talks to an AI program you run from this computer. "
+        st.caption("Hirondesk does not use an API key or an Hirondesk AI server. It talks to an AI program you run from this computer. "
                    "Everything else works without AI. " + reason)
         claude_tab, local_tab = st.tabs(["Option A · Claude Code (best results)", "Option B · Free local model (Ollama)"])
         with claude_tab:
@@ -509,7 +509,7 @@ def local_ai_setup_card(ctx) -> None:
                 "1. You need a Claude **Pro or Max** plan (paid) at claude.ai.\n"
                 "2. Install Claude Code: open Terminal and run the command from the official guide.\n"
                 "3. Run `claude` once in Terminal and sign in with your Claude account (not an API key).\n"
-                "4. Restart ApplyPath. It finds Claude Code by itself and this box disappears.\n\n"
+                "4. Restart Hirondesk. It finds Claude Code by itself and this box disappears.\n\n"
                 "Claude Code runs from your computer, but the text of each AI request is processed on Anthropic's servers."
             )
             st.link_button("Open the Claude Code install guide", "https://code.claude.com/docs/en/quickstart")
@@ -531,11 +531,11 @@ def rxresume_invite_card() -> None:
     with st.container(border=True):
         st.markdown("#### 📱 Get the full experience with a free Reactive Resume account")
         st.caption("Reactive Resume (rxresu.me) is a free, open-source CV builder with an application tracker you can open on your phone. "
-                   "Connect it and you can mark a rejection or a new application on the go, then press **Sync now** in Discover jobs to bring it into ApplyPath.")
+                   "Connect it and you can mark a rejection or a new application on the go, then press **Sync now** in Discover jobs to bring it into Hirondesk.")
         st.markdown(
             "1. Create a free account at rxresu.me.\n"
             "2. In Reactive Resume open **Settings → Developer → API keys** and create a read-only key and a Full access key.\n"
-            "3. Add them to the `.env` file in the ApplyPath folder as `RXRESUME_API_KEY=…` and `RXRESUME_WRITE_API_KEY=…`, then restart ApplyPath."
+            "3. Add them to the `.env` file in the Hirondesk folder as `RXRESUME_API_KEY=…` and `RXRESUME_WRITE_API_KEY=…`, then restart Hirondesk."
         )
         st.link_button("Create a free Reactive Resume account", "https://rxresu.me")
 
@@ -544,7 +544,7 @@ SECTION_GUIDE = {
     "Find": "Search job boards, score every role and decide what is worth your time.",
     "Apply": "Prepare a tailored CV and letter, apply on the employer's site and keep in touch afterwards.",
     "Grow": "See how your search is going and which skills employers ask for.",
-    "Setup": "Tell ApplyPath who you are, what to look for and which services to use. Do this once, adjust any time.",
+    "Setup": "Tell Hirondesk who you are, what to look for and which services to use. Do this once, adjust any time.",
 }
 PAGE_GUIDE = {
     "Command center": "Your day at a glance and links to everything.",
@@ -560,7 +560,7 @@ PAGE_GUIDE = {
     "Reports & salary": "Charts of your search and salary benchmarks to compare offers.",
     "Skill intelligence": "Which skills postings ask for most, and where your CV has gaps.",
     "Positioning": "Your two career angles (primary and adjacent): target titles, base CV and how each role is pitched.",
-    "Candidate profile": "The CV facts and skills ApplyPath uses to match you to roles. Check them once.",
+    "Candidate profile": "The CV facts and skills Hirondesk uses to match you to roles. Check them once.",
     "Sources & settings": "Where to search, keywords, company boards, job types to skip and app updates.",
     "Connections": "Choose your AI (Claude Code, Ollama or another provider), add Reactive Resume keys and run the setup check.",
     "System & sync": "Health of your local workspace, AI on this computer and the Reactive Resume tracker sync.",
@@ -615,17 +615,17 @@ def command_center(ctx, jobs: list[dict], hidden_duplicate_count: int, rx_snapsh
     )
     section_hub(ctx)
     if getattr(ctx, "render_guide", None):
-        with st.expander("📘 How ApplyPath works · the full process in plain language",
+        with st.expander("📘 How Hirondesk works · the full process in plain language",
                          expanded=bool(st.session_state.pop("open_how_it_works", False))):
             ctx.render_guide()
     local_ai_setup_card(ctx)
     rxresume_invite_card()
     with st.expander("First visit? Accounts and privacy", expanded=not jobs):
-        st.info("You can use the local job tracker, candidate profile, search settings, and answer library without creating any service accounts. ApplyPath has no app account or hosted profile service.")
+        st.info("You can use the local job tracker, candidate profile, search settings, and answer library without creating any service accounts. Hirondesk has no app account or hosted profile service.")
         st.markdown(
-            "- **AI:** if Claude Code is installed, ApplyPath uses it; otherwise AI starts off. If you choose, use Claude Code, any OpenAI-compatible API, or a local Ollama/LM Studio service. Remote AI providers may require their own account and API key; local models need no provider account. Claude Code sends prompts to an AI service for processing; remote endpoints receive the selected text and may charge. A local model stays local only if its service does not relay requests. The interactive job workspace and background multi-role draft generation queue currently require Claude Code.\n"
-            "- **Reactive Resume:** an account is needed only if you want to create its CV export or use ApplyPath's built-in Apply now/tracker workflow. Apply now needs a read-only API key and a Full access tracking key; that key can delete data in Reactive Resume, even though ApplyPath does not use it to delete. Without those keys, local search, answers, and document preparation still work.\n"
-            "- **LinkedIn:** only needed if you choose to download your own Experience and Skills archive; ApplyPath never asks for login details.\n"
+            "- **AI:** if Claude Code is installed, Hirondesk uses it; otherwise AI starts off. If you choose, use Claude Code, any OpenAI-compatible API, or a local Ollama/LM Studio service. Remote AI providers may require their own account and API key; local models need no provider account. Claude Code sends prompts to an AI service for processing; remote endpoints receive the selected text and may charge. A local model stays local only if its service does not relay requests. The interactive job workspace and background multi-role draft generation queue currently require Claude Code.\n"
+            "- **Reactive Resume:** an account is needed only if you want to create its CV export or use Hirondesk's built-in Apply now/tracker workflow. Apply now needs a read-only API key and a Full access tracking key; that key can delete data in Reactive Resume, even though Hirondesk does not use it to delete. Without those keys, local search, answers, and document preparation still work.\n"
+            "- **LinkedIn:** only needed if you choose to download your own Experience and Skills archive; Hirondesk never asks for login details.\n"
             "- **GitHub:** only needed if you choose to share a reviewed question contribution with the community. Employer websites may require their own sign-in."
         )
     if hidden_duplicate_count:
@@ -777,7 +777,7 @@ def _angle_explainer(ctx, positioning: dict) -> None:
             "**Application angle** · how you present yourself for a role.  \n"
             f"{primary['icon']} **{primary['label']}**: roles close to what you already do, so you lead with your direct experience.  \n"
             f"{adjacent['icon']} **{adjacent['label']}**: roles next to your field (a career step or switch), so you lead with transferable skills.  \n"
-            "ApplyPath picks the angle from the posting's wording; *Both angles* shows every role."
+            "Hirondesk picks the angle from the posting's wording; *Both angles* shows every role."
         )
         text_col.caption("**Positioning** is where you set up the two angles: the job titles that belong to each, your headline and pitch, "
                          "and which base CV to use. Your documents and answers then follow the angle of each role.")
@@ -1034,7 +1034,7 @@ def followups_page(ctx, jobs: list[dict]) -> None:
         "Apply · follow-ups",
         "Never let a good application go quiet",
         f"Silent applications get a polite follow-up draft after {wait_days} days (max {preferences['max_follow_ups']} each), interviews get a reminder before "
-        "and a thank-you draft right after. Record replies here: the timing and the numbers learn from them. ApplyPath never sends anything.",
+        "and a thank-you draft right after. Record replies here: the timing and the numbers learn from them. Hirondesk never sends anything.",
         stats=[(f"{stats['response_rate']}%", "response rate"), (f"{stats['median_days']:g}d" if stats["median_days"] is not None else "–", "median reply time"),
                (str(len(this_week)), "interviews · 7 days")],
     )
@@ -1096,7 +1096,7 @@ def followups_page(ctx, jobs: list[dict]) -> None:
             with st.expander(f"👻 Likely ghosted · {len(ghosted)} application(s) without any reply"):
                 st.caption(f"No reply {settings['ghost_after_days']}+ days after applying"
                            + " and all follow-ups sent. Closing them keeps your pipeline honest; a late reply can still be recorded."
-                           + (f" ApplyPath closes them by itself on day {settings['auto_close_after_days']} (also in Reactive Resume)."
+                           + (f" Hirondesk closes them by itself on day {settings['auto_close_after_days']} (also in Reactive Resume)."
                               if settings["auto_close_after_days"] else ""))
                 for row in ghosted:
                     text, close = st.columns([0.75, 0.25], vertical_alignment="center")
@@ -1513,7 +1513,7 @@ def question_bank_tab(ctx, jobs: list[dict], stories: list[dict]) -> None:
                 entry, created = bank.add_question(question, category=category, source="Added by you", answer=answer)
                 st.toast("Added." if created else f"Already in your bank as “{entry['question'][:80]}”; merged.")
                 st.rerun()
-        if st.button("Add ApplyPath's common interview questions (deduplicated)", key="bank_seed"):
+        if st.button("Add Hirondesk's common interview questions (deduplicated)", key="bank_seed"):
             st.toast(f"Added {bank.seed_common_questions()} question(s).")
             st.rerun()
     if not items:
@@ -1532,7 +1532,7 @@ def question_bank_tab(ctx, jobs: list[dict], stories: list[dict]) -> None:
         ai_unavailable(ctx, reason, "bank")
     ai_ok = consent and ready
 
-    with st.expander("Share generic interview questions with the ApplyPath community", expanded=False):
+    with st.expander("Share generic interview questions with the Hirondesk community", expanded=False):
         st.caption("Select reusable question wording, choose its language, review the export, and remove employer names or private details. Your answers, company names, interview dates, alternative wording, and notes are excluded. Custom category labels are generalized to Other.")
         contribution_labels = {
             str(item.get("id")): f"{item.get('question', '')[:130]} · {item.get('category', 'Other')}"
@@ -1566,12 +1566,12 @@ def question_bank_tab(ctx, jobs: list[dict], stories: list[dict]) -> None:
                 st.json(json.loads(contribution_text))
         except CommunityContributionError as exc:
             st.error(str(exc))
-        st.caption("The app only downloads this file. For one question, use GitHub's New reusable question issue form. For several, open a pull request adding reviewed entries to data/questions/public_seed.json using data/questions/schema.json. A GitHub account is needed for submission; ApplyPath never pushes or uploads it.")
+        st.caption("The app only downloads this file. For one question, use GitHub's New reusable question issue form. For several, open a pull request adding reviewed entries to data/questions/public_seed.json using data/questions/schema.json. A GitHub account is needed for submission; Hirondesk never pushes or uploads it.")
         if contribution_text:
             st.download_button(
                 "Download question-only contribution JSON",
                 data=contribution_text,
-                file_name="applypath-community-interview-questions.json",
+                file_name="hirondesk-community-interview-questions.json",
                 mime="application/json",
                 disabled=not reviewed,
                 key="community_interview_question_download",
@@ -1753,7 +1753,7 @@ def choice_questions_section(entries: list[dict]) -> None:
         return
     with st.container(border=True):
         st.markdown(f"### ☑️ Tick-box & choice questions · {len(pending)} to preselect")
-        st.caption("Questions with choice buttons or tick boxes that ApplyPath met on employer forms, with the options it saw. Pick your answer and "
+        st.caption("Questions with choice buttons or tick boxes that Hirondesk met on employer forms, with the options it saw. Pick your answer and "
                    "approve it: the next form that asks the same question gets it ticked automatically (consent, terms and privacy boxes are never ticked "
                    "for you). A single tick box: Yes means tick it, No means leave it unticked.")
         if not pending:
@@ -2108,7 +2108,7 @@ def positioning_page(ctx, jobs: list[dict]) -> None:
     st.info(
         "**What is Positioning?** It decides how you present yourself for each role. Your **🔹 primary career profile** is for roles close "
         "to what you already do. If you are also aiming at a neighbouring field, switch on the **🔸 adjacent-career profile**: it gets its own "
-        "job titles, headline, pitch and base CV. ApplyPath then picks the right angle for every role, and your CV, letter and answers follow it.",
+        "job titles, headline, pitch and base CV. Hirondesk then picks the right angle for every role, and your CV, letter and answers follow it.",
         icon="🧭",
     )
     enabled_before = angles_enabled()
@@ -2291,7 +2291,7 @@ def command_block(ctx, command: str, key: str, *, interactive: bool = True, back
         )
     if terminal_clicked:
         try:
-            launcher = run_in_terminal(command, project_root=_Path(ctx.project_root), data_dir=_data(), title=title or "ApplyPath")
+            launcher = run_in_terminal(command, project_root=_Path(ctx.project_root), data_dir=_data(), title=title or "Hirondesk")
             st.toast("Opened in Terminal.")
             st.caption(f"Launcher: {launcher}")
         except (CommandError, ValueError) as exc:
@@ -2391,7 +2391,7 @@ def _usage_explainer(summary: dict) -> None:
         {"Kind": "Context saved for reuse (cache write)", "Tokens today": f"{today.get('cache_creation_input_tokens', 0):,}", "Weight": "×1.25"},
         {"Kind": "Context re-read (cache read)", "Tokens today": f"{today.get('cache_read_input_tokens', 0):,}", "Weight": "×0.1"},
     ], hide_index=True, width="stretch")
-    st.caption(f"{today.get('requests', 0)} request(s) today, {today.get('autopilot_calls', 0)} of them by ApplyPath (drafts, translations, extraction).")
+    st.caption(f"{today.get('requests', 0)} request(s) today, {today.get('autopilot_calls', 0)} of them by Hirondesk (drafts, translations, extraction).")
 
 
 @st.cache_data(show_spinner=False, ttl=40)
@@ -2499,24 +2499,24 @@ def claude_usage_panel(ctx) -> None:
         ("Current session", f"{round(float(session['used_percentage']))}%" if session.get("used_percentage") is not None else "—",
          "exact" if session.get("source") == "claude_code" else ("estimate" if session.get("source") == "estimate" else "no active session"), "⏱", "teal"),
         ("Resets", _reset_text(session.get("resets_at")).split(" (")[0] or "—", "5-hour window", "↻", "violet"),
-        ("ApplyPath today", summary["today"]["autopilot_calls"], f"${summary['today']['autopilot_cost_usd']:.2f} list-price equivalent", "⚙️", "grey"),
+        ("Hirondesk today", summary["today"]["autopilot_calls"], f"${summary['today']['autopilot_cost_usd']:.2f} list-price equivalent", "⚙️", "grey"),
     ])
-    st.caption("Today and the session estimate come from Claude Code's local transcripts and ApplyPath's own call log. Nothing is sent anywhere.")
+    st.caption("Today and the session estimate come from Claude Code's local transcripts and Hirondesk's own call log. Nothing is sent anywhere.")
     with st.expander("ⓘ What do these numbers mean?"):
         _usage_explainer(summary)
     state = statusline_state()
     with st.container(border=True):
         st.markdown("**Exact session % and reset time**")
-        st.caption("Claude Code shares your plan's 5-hour and weekly usage (percent and reset time) with its status line. Connecting ApplyPath's tiny status-line bridge saves only those numbers to your private data folder. They update whenever you use Claude Code interactively.")
+        st.caption("Claude Code shares your plan's 5-hour and weekly usage (percent and reset time) with its status line. Connecting Hirondesk's tiny status-line bridge saves only those numbers to your private data folder. They update whenever you use Claude Code interactively.")
         python = _sys.executable
         if state["ours"]:
             st.success("Connected. " + ("Exact numbers are available." if summary.get("bridge_connected") else "Send one message in an interactive Claude Code session to fill them in."))
         elif not state["readable"]:
             st.error(f"{state['path']} could not be read. Fix it before connecting.")
         else:
-            agree = st.checkbox(f"Allow ApplyPath to add its status line to {state['path']} (a backup is written first)", key="usage_bridge_consent")
+            agree = st.checkbox(f"Allow Hirondesk to add its status line to {state['path']} (a backup is written first)", key="usage_bridge_consent")
             if state["command"]:
-                st.info(f"You already have a status line: `{state['command'][:120]}`. ApplyPath can wrap it so it keeps showing exactly as before.")
+                st.info(f"You already have a status line: `{state['command'][:120]}`. Hirondesk can wrap it so it keeps showing exactly as before.")
             label = "Connect and keep my status line" if state["command"] else "Connect status line"
             if st.button(label, type="primary", disabled=not agree, key="usage_bridge_connect"):
                 try:
@@ -3214,7 +3214,7 @@ def live_session_panel(ctx) -> None:
                     sessions.answer(request["id"], typed, remember, data_dir)
                     st.rerun()
         elif alive:
-            st.caption("ApplyPath is working in the browser window…")
+            st.caption("Hirondesk is working in the browser window…")
         results = session.get("results") or {}
         if results:
             st.markdown("".join(_progress_pill({"state": state}) + f"<small style='color:#627d98'>job {job_id}</small> " for job_id, state in results.items()), unsafe_allow_html=True)
@@ -3237,10 +3237,10 @@ def _session_submit_popover(session: dict, job_id: int, container, data_dir) -> 
     with container.popover("📨 Submit", width="stretch",
                            help="Submit the form open in the browser, after you reviewed it."):
         st.caption(f"Presses the Submit button of the form open for **{session.get('current_title') or f'job {job_id}'}**. "
-                   "ApplyPath first checks that no required field is empty and that the page has exactly one Submit button, "
+                   "Hirondesk first checks that no required field is empty and that the page has exactly one Submit button, "
                    "saves the answers you typed, then records the result (Applied when the employer confirms it).")
         if not ready:
-            st.info("Available when ApplyPath is waiting for you on the form (not while it works or asks you something else).")
+            st.info("Available when Hirondesk is waiting for you on the form (not while it works or asks you something else).")
         reviewed = st.checkbox("I reviewed the whole form in the browser (company, role, answers, attached PDFs) and want it submitted now.",
                                key=f"session_submit_ok_{job_id}")
         if st.button(f"📨 Submit application · job {job_id}", type="primary", key=f"session_submit_go_{job_id}",
@@ -3293,7 +3293,7 @@ def _mark_applied_form(ctx, job: dict, label: str = "✓ Mark as applied", *, ke
 
 
 def _chrome_bar(location: str) -> None:
-    """Status of the ApplyPath Chrome window plus a button to open it for signing in."""
+    """Status of the Hirondesk Chrome window plus a button to open it for signing in."""
     from application_autopilot import autopilot_chrome as chrome
 
     data_dir = _data()
@@ -3309,22 +3309,22 @@ def _chrome_bar(location: str) -> None:
             return
         state = ui.pill("open", "green", "●") if endpoint else ui.pill("not open", "grey", "○")
         text.markdown(
-            f"**Your Google Chrome · ApplyPath profile** {state}<br><small style='color:#627d98'>Applications open as new tabs in your installed Chrome, "
-            "in its own ApplyPath profile. First time: open it and sign in only to the job sites you choose. "
+            f"**Your Google Chrome · Hirondesk profile** {state}<br><small style='color:#627d98'>Applications open as new tabs in your installed Chrome, "
+            "in its own Hirondesk profile. First time: open it and sign in only to the job sites you choose. "
             "Keep Chrome sync off and do not save unrelated account credentials in this profile. "
             "Chrome does not allow apps to control your everyday profile, so this separate profile is needed.</small>",
             unsafe_allow_html=True,
         )
-        if button.button("🌐 Open ApplyPath Chrome to sign in" if not endpoint else "🌐 Show ApplyPath Chrome", key=f"chrome_open_{location}", width="stretch"):
+        if button.button("🌐 Open Hirondesk Chrome to sign in" if not endpoint else "🌐 Show Hirondesk Chrome", key=f"chrome_open_{location}", width="stretch"):
             try:
                 chrome.open_for_sign_in(data_dir)
-                st.toast("ApplyPath Chrome is open. Sign in there; it remembers you.")
+                st.toast("Hirondesk Chrome is open. Sign in there; it remembers you.")
             except chrome.AutopilotChromeError as exc:
                 st.error(str(exc))
 
 
 def _quick(ctx, action: str, job_id: int, *extra: str) -> dict:
-    """Run `apply autofill|learn JOB` against the open ApplyPath Chrome in a short subprocess."""
+    """Run `apply autofill|learn JOB` against the open Hirondesk Chrome in a short subprocess."""
     import subprocess
 
     command = [_sys.executable, "-m", "application_autopilot", "--data-dir", str(_data()), "apply", action, str(int(job_id)), "--json", *extra]
@@ -3371,12 +3371,12 @@ def _quick_fill_buttons(ctx, job: dict, busy: bool) -> None:
     job_id = int(job["id"])
     columns = st.columns(3) + st.columns(2)
     if columns[0].button("✨ Autofill open page", key=f"quick_fill_{job_id}", width="stretch",
-                         help="You are already on the right form in the ApplyPath Chrome? This fills the tab in front with this role's CV, letter, your details and approved answers. It never submits."):
+                         help="You are already on the right form in the Hirondesk Chrome? This fills the tab in front with this role's CV, letter, your details and approved answers. It never submits."):
         if busy:
             sessions.request_autofill(_data())
             st.toast("Asked the running session to fill the open page.")
         else:
-            with st.spinner("Filling the page open in the ApplyPath Chrome…"):
+            with st.spinner("Filling the page open in the Hirondesk Chrome…"):
                 st.session_state[f"quick_result_{job_id}"] = _quick(ctx, "autofill", job_id)
     if columns[1].button("🤖 AI check", key=f"quick_ai_{job_id}", width="stretch",
                          help="Step 2 after Autofill: your selected AI provider checks what is filled (flags problems, never overwrites) and fills empty questions it can answer truthfully. New questions go to the Answer library. It never submits."):
@@ -3400,8 +3400,8 @@ def _quick_fill_buttons(ctx, job: dict, busy: bool) -> None:
         else:
             with st.spinner("Going to the next page…"):
                 st.session_state[f"quick_result_{job_id}"] = _quick(ctx, "next", job_id)
-    with columns[4].popover("📨 Submit", width="stretch", help="Submit the form in front of the ApplyPath Chrome for this role, after you reviewed it."):
-        st.caption("Presses the Submit button of the form in front for this role. ApplyPath first checks that no required field is empty and that the page "
+    with columns[4].popover("📨 Submit", width="stretch", help="Submit the form in front of the Hirondesk Chrome for this role, after you reviewed it."):
+        st.caption("Presses the Submit button of the form in front for this role. Hirondesk first checks that no required field is empty and that the page "
                    "has exactly one Submit button, saves the answers you typed (for review), then records the result: Applied when the employer confirms it, "
                    "otherwise “did it go through?”.")
         reviewed = st.checkbox("I reviewed the whole form in the browser (company, role, answers, attached PDFs) and want it submitted now.",
@@ -3437,7 +3437,7 @@ def _quick_fill_buttons(ctx, job: dict, busy: bool) -> None:
 
 
 def _ai_check_settings() -> None:
-    """After-autofill AI check: ask / always / never, plus what ApplyPath learned so far."""
+    """After-autofill AI check: ask / always / never, plus what Hirondesk learned so far."""
     from application_autopilot import form_ai_check
 
     data_dir = _data()
@@ -3608,16 +3608,16 @@ def _website_handling_settings() -> None:
     from application_autopilot import site_playbooks as books
     from application_autopilot.application_profile import ApplicationProfileError, load_application_profile
 
-    with st.expander("🌐 Website handling · cookies, sign-in, pop-ups and what ApplyPath learned"):
+    with st.expander("🌐 Website handling · cookies, sign-in, pop-ups and what Hirondesk learned"):
         playbooks = books.load_playbooks()
         defaults = playbooks["defaults"]
         try:
             profile_email = str(load_application_profile(_data()).get("email") or "")
         except ApplicationProfileError:
             profile_email = ""
-        st.caption("ApplyPath handles these the same way on every site unless it learned a site-specific choice from you. "
+        st.caption("Hirondesk handles these the same way on every site unless it learned a site-specific choice from you. "
                    "It never solves CAPTCHAs or 'I'm not a robot' checks, never types passwords or one-time codes, and never clicks submit or terms buttons from a rule: those stay with you in the browser window.")
-        browser_labels = {"chrome": "My Google Chrome · ApplyPath profile (recommended)", "bundled": "Built-in test browser (Playwright)"}
+        browser_labels = {"chrome": "My Google Chrome · Hirondesk profile (recommended)", "bundled": "Built-in test browser (Playwright)"}
         browser = st.selectbox("Browser for applications", list(browser_labels), index=list(browser_labels).index(defaults.get("browser", "chrome") if defaults.get("browser") in browser_labels else "chrome"),
                                format_func=browser_labels.get, key="sites_default_browser",
                                help="Your Chrome keeps your sign-ins and does not show the 'controlled by automated software' bar. The test browser uses a separate profile (sign in there separately), shows the automation bar, and is easier for sites and Google to block.")
@@ -3800,7 +3800,7 @@ def contact_details_editor(data_dir) -> None:
             placeholder = {"email": "name@example.com", "phone": "International phone number", "linkedin_url": "https://www.linkedin.com/in/example-profile",
                            "github_url": "https://github.com/…", "portfolio_url": "https://…", "website_url": "https://…"}.get(key, "")
             values[key] = columns[index % 2].text_input(label, value=profile.get(key, ""), placeholder=placeholder, key=f"contact_field_{key}")
-        st.markdown("**Extra details** · kept for your own copy-paste (for example a second phone number, professional identifier, or preferred name). ApplyPath never fills these into forms automatically.")
+        st.markdown("**Extra details** · kept for your own copy-paste (for example a second phone number, professional identifier, or preferred name). Hirondesk never fills these into forms automatically.")
         extra = st.data_editor(
             custom or [{"label": "", "value": ""}],
             num_rows="dynamic", hide_index=True, width="stretch", key="contact_custom_editor",

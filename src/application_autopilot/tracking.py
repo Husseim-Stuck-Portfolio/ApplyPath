@@ -18,7 +18,7 @@ from application_autopilot.db import connect, database_path, early_reapply_allow
 def application_note(job: dict, *, resume_pdf: Path | None, letter_pdf: Path | None, reference: str = "", notes: str = "",
                      applied_on: str = "", angle: str = "", language: str = "") -> str:
     lines = [
-        f"Applied {applied_on or date.today().isoformat()} · recorded by ApplyPath",
+        f"Applied {applied_on or date.today().isoformat()} · recorded by Hirondesk",
         f"Role: {job.get('title') or ''} · {job.get('company') or ''}",
         f"Posting: {job.get('url') or 'not saved'}",
         f"CV: {resume_pdf.name if resume_pdf else 'none'}",

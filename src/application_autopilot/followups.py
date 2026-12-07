@@ -1,6 +1,6 @@
 """Follow-up and thank-you tracking (inspired by ai-job-search ``/outcome followup``).
 
-ApplyPath never sends follow-up messages. It flags applications that have been silent
+Hirondesk never sends follow-up messages. It flags applications that have been silent
 for a configurable number of days, drafts a short message the user can edit
 and send themselves, and records follow-ups only when the user says they sent
 one. At most ``max_follow_ups`` follow-ups are suggested per application.
@@ -378,7 +378,7 @@ class PersonalizeError(RuntimeError):
 
 
 def personalize_message(draft: dict, *, kind: str, language: str, job: dict | None, notes: str = "", recipient: str = "") -> dict:
-    """Use the selected AI provider and Humanizer to refine a draft. ApplyPath never sends it."""
+    """Use the selected AI provider and Humanizer to refine a draft. Hirondesk never sends it."""
     import json
     import re
 

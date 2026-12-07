@@ -1,4 +1,4 @@
-# ApplyPath — Audited Project Specification
+# Hirondesk — Audited Project Specification
 
 **Version:** 1.1
 **Review date:** 2026-12-02
@@ -6,7 +6,7 @@
 
 ## 1. Product summary
 
-ApplyPath is a local-first job-search workspace. It helps a person find and organize roles, prepare truthful application materials, reuse answers they have personally reviewed, complete repetitive form fields with visible browser assistance, and track follow-ups.
+Hirondesk is a local-first job-search workspace. It helps a person find and organize roles, prepare truthful application materials, reuse answers they have personally reviewed, complete repetitive form fields with visible browser assistance, and track follow-ups.
 
 The public project is designed for community review and improvement. Its repository may contain software, synthetic test data, reusable question and skill examples, and documentation. It must not contain a user's real CV, LinkedIn export, personal answers, application history, browser state, private logs, credentials, or machine-specific paths.
 
@@ -31,7 +31,7 @@ The public project is designed for community review and improvement. Its reposit
 
 1. Ask a new user for a complete CV, including work history, dates, education, projects, languages, and skills.
 2. Current CV import accepts a Reactive Resume JSON export. The file is validated and saved locally. PDF, Word, and other CV imports are not currently supported by this onboarding control.
-3. Ask the user to review their own LinkedIn Experience and Skills information. They may download their LinkedIn archive themselves and compare it on their computer. ApplyPath does not import LinkedIn archives, sign in to LinkedIn, scrape profiles, or request a password, cookie, or one-time code.
+3. Ask the user to review their own LinkedIn Experience and Skills information. They may download their LinkedIn archive themselves and compare it on their computer. Hirondesk does not import LinkedIn archives, sign in to LinkedIn, scrape profiles, or request a password, cookie, or one-time code.
 4. Offer an optional LinkedIn profile URL as a local reference only.
 5. Let the user add and remove confirmed skill phrases and edit role-specific search terms. Make clear that imported phrases are not proof of proficiency.
 6. Ask for the locations and work arrangements the user wants. Do not provide candidate-specific default locations or search terms in public seed data.
@@ -91,7 +91,7 @@ The public project is designed for community review and improvement. Its reposit
 
 ### Local by default
 
-ApplyPath stores job records, candidate profile data, answer libraries, and private application documents in a local data directory. Private JSON writes use owner-only file and directory permissions where the operating system supports them. This is local access control, not encryption. Users should protect and back up their own device.
+Hirondesk stores job records, candidate profile data, answer libraries, and private application documents in a local data directory. Private JSON writes use owner-only file and directory permissions where the operating system supports them. This is local access control, not encryption. Users should protect and back up their own device.
 
 ### External actions
 
@@ -102,11 +102,11 @@ ApplyPath stores job records, candidate profile data, answer libraries, and priv
 | Use Claude Code for AI assistance | The prompt and selected posting text, candidate facts, answers, or documents included in it | Claude Code sends prompts to an AI service for processing when the user invokes the task. Review the content first. |
 | Use remote OpenAI-compatible AI | Selected prompt and input text; the configured API key authenticates the request | The configured endpoint receives each user-started request and applies its own privacy/retention terms. |
 | Use a local AI endpoint | Selected prompt and input text sent to loopback | This remains on-device only if the local service/model does not relay data. |
-| Upload a downloaded AI brief | Brief and any candidate files chosen for upload | The user's chosen AI provider receives the uploaded files; the action occurs outside ApplyPath. |
+| Upload a downloaded AI brief | Brief and any candidate files chosen for upload | The user's chosen AI provider receives the uploaded files; the action occurs outside Hirondesk. |
 | Use the optional tracker integration | The selected job or status, explicitly attached files, and authentication data needed by the integration | The configured service receives the selected information when the user enables or invokes sync. |
 | Export a community contribution | The individual question or skill data shown in the review step | The chosen GitHub issue or pull request receives only what the user confirms. |
 
-ApplyPath must not claim that all information stays on-device. Search, AI, employer submissions, optional integrations, and community contributions have distinct external data flows. There is no ApplyPath-operated data collection server, analytics, or telemetry in the current design.
+Hirondesk must not claim that all information stays on-device. Search, AI, employer submissions, optional integrations, and community contributions have distinct external data flows. There is no Hirondesk-operated data collection server, analytics, or telemetry in the current design.
 
 A user who needs an offline session must avoid public searches, employer pages, AI features, external integrations, and community submission. Importing the supported CV JSON and editing local profile data does not require network access.
 

@@ -1,6 +1,6 @@
 """The Update button: install a newer release in place, keeping the user's data.
 
-ApplyPath is a `git clone`; user data lives in `.application-autopilot`, which Git ignores. An update
+Hirondesk is a `git clone`; user data lives in `.application-autopilot`, which Git ignores. An update
 therefore moves the clone to the new release tag and reruns the installer in update mode.
 
 The dashboard cannot replace itself while it runs (Windows also locks the files in use), so it writes
@@ -9,7 +9,7 @@ a small script and opens it in a new terminal window. The script:
 2. refuses to continue if files tracked by Git were changed, so nobody's edits are overwritten;
 3. fetches the release tags and checks out the new one;
 4. reruns the installer with --update (dependencies are only reinstalled when pyproject.toml changed);
-5. starts ApplyPath again, which reopens the page in the browser.
+5. starts Hirondesk again, which reopens the page in the browser.
 If a step fails, it goes back to the version that was running and keeps the window open with the message.
 """
 
@@ -37,10 +37,10 @@ def can_update(project_root: Path) -> tuple[bool, str]:
         return False, f"{FAKE_VERSION_VARIABLE} is set: this is a development copy pretending to be a release, so Update is off."
     if install_kind(project_root) == "zip":
         if not _venv_python(Path(project_root), sys.platform).exists():
-            return False, "ApplyPath's Python environment was not found. Run the installer again, then update."
+            return False, "Hirondesk's Python environment was not found. Run the installer again, then update."
         return True, ""
     if not shutil.which("git"):
-        return False, "Git is not available on this computer, so ApplyPath can't update itself."
+        return False, "Git is not available on this computer, so Hirondesk can't update itself."
     return True, ""
 
 
@@ -55,7 +55,7 @@ def bash_zip_script(project_root: Path, tag: str, installed: str, dashboard_pid:
         raise UpdateError(f"Not a release tag: {tag!r} / {installed!r}")
     q = shlex.quote
     return f"""#!/bin/bash
-# Written by ApplyPath's Update button. Safe to delete.
+# Written by Hirondesk's Update button. Safe to delete.
 ROOT={q(str(project_root))}
 TAG={q(tag)}
 INSTALLED={q(installed)}
@@ -70,25 +70,25 @@ fail() {{
     echo "Going back to the version you had..."
     "$PYTHON" "$UPDATER" restore --root "$ROOT" --backup "$BACKUP" && rm -rf "$BACKUP" && (cd "$ROOT" && ./install.sh --update)
   fi
-  echo "Your data was not touched. Start ApplyPath as usual to keep using the version you had."
-  [[ -n "${{APPLYPATH_UPDATE_NO_PAUSE:-}}" ]] || read -r -p "Press Enter to close this window. " _
+  echo "Your data was not touched. Start Hirondesk as usual to keep using the version you had."
+  [[ -n "${{HIRONDESK_UPDATE_NO_PAUSE:-}}" ]] || read -r -p "Press Enter to close this window. " _
   exit 1
 }}
-echo "Updating ApplyPath from $INSTALLED to $TAG"
+echo "Updating Hirondesk from $INSTALLED to $TAG"
 echo
-sleep "${{APPLYPATH_UPDATE_DELAY:-2}}"  # let the page show its message first
+sleep "${{HIRONDESK_UPDATE_DELAY:-2}}"  # let the page show its message first
 echo "Stopping the dashboard..."
 kill "$DASHBOARD_PID" 2>/dev/null
 for _ in $(seq 1 60); do kill -0 "$DASHBOARD_PID" 2>/dev/null || break; sleep 0.5; done
 kill -0 "$DASHBOARD_PID" 2>/dev/null && fail "the dashboard is still running. Close it and try again."
-cd "$ROOT" || fail "the ApplyPath folder was not found."
+cd "$ROOT" || fail "the Hirondesk folder was not found."
 "$PYTHON" "$UPDATER" apply --root "$ROOT" --repository {q(REPOSITORY)} --installed "$INSTALLED" --target "$TAG" --backup "$BACKUP" \
   || fail "see the message above."
 echo "Installing..."
 ./install.sh --update || fail "the installer stopped with an error (see above)."
 rm -rf "$BACKUP"
 echo
-echo "ApplyPath is now $TAG. Starting it..."
+echo "Hirondesk is now $TAG. Starting it..."
 exec {launcher}
 """
 
@@ -99,7 +99,7 @@ def powershell_zip_script(project_root: Path, tag: str, installed: str, dashboar
     if not parse_version(tag) or not parse_version(installed):
         raise UpdateError(f"Not a release tag: {tag!r} / {installed!r}")
     q = _powershell_quote
-    return f"""# Written by ApplyPath's Update button. Safe to delete.
+    return f"""# Written by Hirondesk's Update button. Safe to delete.
 $Root = {q(str(project_root))}
 $Tag = {q(tag)}
 $Installed = {q(installed)}
@@ -118,18 +118,18 @@ function Fail([string]$Reason) {{
             & (Join-Path $Root "install.ps1") -Update
         }}
     }}
-    Write-Output "Your data was not touched. Start ApplyPath as usual to keep using the version you had."
-    if (-not $env:APPLYPATH_UPDATE_NO_PAUSE) {{ Read-Host "Press Enter to close this window" | Out-Null }}
+    Write-Output "Your data was not touched. Start Hirondesk as usual to keep using the version you had."
+    if (-not $env:HIRONDESK_UPDATE_NO_PAUSE) {{ Read-Host "Press Enter to close this window" | Out-Null }}
     exit 1
 }}
-Write-Output "Updating ApplyPath from $Installed to $Tag"
+Write-Output "Updating Hirondesk from $Installed to $Tag"
 Write-Output ""
-Start-Sleep -Seconds $(if ($env:APPLYPATH_UPDATE_DELAY) {{ [int]$env:APPLYPATH_UPDATE_DELAY }} else {{ 2 }})
+Start-Sleep -Seconds $(if ($env:HIRONDESK_UPDATE_DELAY) {{ [int]$env:HIRONDESK_UPDATE_DELAY }} else {{ 2 }})
 Write-Output "Stopping the dashboard..."
 Stop-Process -Id $DashboardPid -Force -ErrorAction SilentlyContinue
 Wait-Process -Id $DashboardPid -Timeout 30 -ErrorAction SilentlyContinue
 if (Get-Process -Id $DashboardPid -ErrorAction SilentlyContinue) {{ Fail "the dashboard is still running. Close it and try again." }}
-if (-not (Test-Path $Root)) {{ Fail "the ApplyPath folder was not found." }}
+if (-not (Test-Path $Root)) {{ Fail "the Hirondesk folder was not found." }}
 Set-Location $Root
 & $Python $Updater apply --root $Root --repository {q(REPOSITORY)} --installed $Installed --target $Tag --backup $Backup
 if ($LASTEXITCODE -ne 0) {{ Fail "see the message above." }}
@@ -137,7 +137,7 @@ Write-Output "Installing..."
 try {{ & (Join-Path $Root "install.ps1") -Update }} catch {{ Fail "the installer stopped with an error: $_" }}
 Remove-Item -Recurse -Force $Backup -ErrorAction SilentlyContinue
 Write-Output ""
-Write-Output "ApplyPath is now $Tag. Starting it..."
+Write-Output "Hirondesk is now $Tag. Starting it..."
 & {launcher}
 """
 
@@ -152,7 +152,7 @@ def bash_script(project_root: Path, tag: str, dashboard_pid: int, launcher: str 
         raise UpdateError(f"Not a release tag: {tag!r}")
     root = shlex.quote(str(project_root))
     return f"""#!/bin/bash
-# Written by ApplyPath's Update button. Safe to delete.
+# Written by Hirondesk's Update button. Safe to delete.
 ROOT={root}
 TAG={shlex.quote(tag)}
 DASHBOARD_PID={int(dashboard_pid)}
@@ -163,27 +163,27 @@ fail() {{
     echo "Going back to the version you had..."
     git -C "$ROOT" -c advice.detachedHead=false checkout --quiet "$PREVIOUS" && (cd "$ROOT" && ./install.sh --update)
   fi
-  echo "Your data was not touched. Start ApplyPath as usual to keep using the version you had."
-  [[ -n "${{APPLYPATH_UPDATE_NO_PAUSE:-}}" ]] || read -r -p "Press Enter to close this window. " _
+  echo "Your data was not touched. Start Hirondesk as usual to keep using the version you had."
+  [[ -n "${{HIRONDESK_UPDATE_NO_PAUSE:-}}" ]] || read -r -p "Press Enter to close this window. " _
   exit 1
 }}
-echo "Updating ApplyPath to $TAG"
+echo "Updating Hirondesk to $TAG"
 echo
-sleep "${{APPLYPATH_UPDATE_DELAY:-2}}"  # let the page show its message first
+sleep "${{HIRONDESK_UPDATE_DELAY:-2}}"  # let the page show its message first
 echo "Stopping the dashboard..."
 kill "$DASHBOARD_PID" 2>/dev/null
 for _ in $(seq 1 60); do kill -0 "$DASHBOARD_PID" 2>/dev/null || break; sleep 0.5; done
 kill -0 "$DASHBOARD_PID" 2>/dev/null && fail "the dashboard is still running. Close it and try again."
-cd "$ROOT" || fail "the ApplyPath folder was not found."
-[[ -z "$(git status --porcelain --untracked-files=no)" ]] || fail "files in the ApplyPath folder were changed by hand (see: git status). Keep or undo those changes first."
-PREVIOUS="$(git rev-parse HEAD)" || fail "this folder is not a Git copy of ApplyPath."
+cd "$ROOT" || fail "the Hirondesk folder was not found."
+[[ -z "$(git status --porcelain --untracked-files=no)" ]] || fail "files in the Hirondesk folder were changed by hand (see: git status). Keep or undo those changes first."
+PREVIOUS="$(git rev-parse HEAD)" || fail "this folder is not a Git copy of Hirondesk."
 echo "Downloading $TAG..."
 git fetch --tags --force --quiet origin || fail "GitHub could not be reached."
 git -c advice.detachedHead=false checkout --quiet "$TAG" || fail "version $TAG could not be opened."
 echo "Installing..."
 ./install.sh --update || fail "the installer stopped with an error (see above)."
 echo
-echo "ApplyPath is now $TAG. Starting it..."
+echo "Hirondesk is now $TAG. Starting it..."
 exec {launcher}
 """
 
@@ -192,7 +192,7 @@ def powershell_script(project_root: Path, tag: str, dashboard_pid: int, launcher
     """Update script for Windows."""
     if not parse_version(tag):
         raise UpdateError(f"Not a release tag: {tag!r}")
-    return f"""# Written by ApplyPath's Update button. Safe to delete.
+    return f"""# Written by Hirondesk's Update button. Safe to delete.
 $Root = {_powershell_quote(str(project_root))}
 $Tag = {_powershell_quote(tag)}
 $DashboardPid = {int(dashboard_pid)}
@@ -205,22 +205,22 @@ function Fail([string]$Reason) {{
         & git -C $Root -c advice.detachedHead=false checkout --quiet $Previous
         if ($LASTEXITCODE -eq 0) {{ & (Join-Path $Root "install.ps1") -Update }}
     }}
-    Write-Output "Your data was not touched. Start ApplyPath as usual to keep using the version you had."
-    if (-not $env:APPLYPATH_UPDATE_NO_PAUSE) {{ Read-Host "Press Enter to close this window" | Out-Null }}
+    Write-Output "Your data was not touched. Start Hirondesk as usual to keep using the version you had."
+    if (-not $env:HIRONDESK_UPDATE_NO_PAUSE) {{ Read-Host "Press Enter to close this window" | Out-Null }}
     exit 1
 }}
-Write-Output "Updating ApplyPath to $Tag"
+Write-Output "Updating Hirondesk to $Tag"
 Write-Output ""
-Start-Sleep -Seconds $(if ($env:APPLYPATH_UPDATE_DELAY) {{ [int]$env:APPLYPATH_UPDATE_DELAY }} else {{ 2 }})
+Start-Sleep -Seconds $(if ($env:HIRONDESK_UPDATE_DELAY) {{ [int]$env:HIRONDESK_UPDATE_DELAY }} else {{ 2 }})
 Write-Output "Stopping the dashboard..."
 Stop-Process -Id $DashboardPid -Force -ErrorAction SilentlyContinue
 Wait-Process -Id $DashboardPid -Timeout 30 -ErrorAction SilentlyContinue
 if (Get-Process -Id $DashboardPid -ErrorAction SilentlyContinue) {{ Fail "the dashboard is still running. Close it and try again." }}
-if (-not (Test-Path $Root)) {{ Fail "the ApplyPath folder was not found." }}
+if (-not (Test-Path $Root)) {{ Fail "the Hirondesk folder was not found." }}
 Set-Location $Root
-if (& git status --porcelain --untracked-files=no) {{ Fail "files in the ApplyPath folder were changed by hand (see: git status). Keep or undo those changes first." }}
+if (& git status --porcelain --untracked-files=no) {{ Fail "files in the Hirondesk folder were changed by hand (see: git status). Keep or undo those changes first." }}
 $Previous = (& git rev-parse HEAD)
-if ($LASTEXITCODE -ne 0) {{ Fail "this folder is not a Git copy of ApplyPath." }}
+if ($LASTEXITCODE -ne 0) {{ Fail "this folder is not a Git copy of Hirondesk." }}
 Write-Output "Downloading $Tag..."
 & git fetch --tags --force --quiet origin
 if ($LASTEXITCODE -ne 0) {{ Fail "GitHub could not be reached." }}
@@ -229,7 +229,7 @@ if ($LASTEXITCODE -ne 0) {{ Fail "version $Tag could not be opened." }}
 Write-Output "Installing..."
 try {{ & (Join-Path $Root "install.ps1") -Update }} catch {{ Fail "the installer stopped with an error: $_" }}
 Write-Output ""
-Write-Output "ApplyPath is now $Tag. Starting it..."
+Write-Output "Hirondesk is now $Tag. Starting it..."
 & {launcher}
 """
 
@@ -298,7 +298,7 @@ def start(project_root: Path, data_dir: Path, tag: str, installed: str | None = 
         raise UpdateError(reason)
     zip_from = installed if install_kind(project_root) == "zip" else None
     if install_kind(project_root) == "zip" and not parse_version(installed or ""):
-        raise UpdateError("The installed version is unknown, so ApplyPath can't update itself.")
+        raise UpdateError("The installed version is unknown, so Hirondesk can't update itself.")
     script = write_script(data_dir, project_root, tag, os.getpid() if dashboard_pid is None else dashboard_pid,
                           installed=zip_from)
     open_in_terminal(script)

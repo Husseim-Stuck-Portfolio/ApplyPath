@@ -208,10 +208,10 @@ def provider_status(provider_key: str | None = None, *, force: bool = False) -> 
     if not settings.get("model", "").strip():
         return False, "Enter the model name in Connections."
     if _is_loopback(urlsplit(settings["base_url"]).hostname):
-        return True, f"{provider_label(provider)} selected on this computer. ApplyPath will check it when you choose an AI action."
+        return True, f"{provider_label(provider)} selected on this computer. Hirondesk will check it when you choose an AI action."
     if not provider_api_key("openai_compatible"):
         return False, f"Add an API key for {provider_label(provider)} in Connections."
-    return True, f"{provider_label(provider)} is configured. ApplyPath checks the endpoint only when you choose an AI action."
+    return True, f"{provider_label(provider)} is configured. Hirondesk checks the endpoint only when you choose an AI action."
 
 
 def provider_is_configured(provider_key: str | None = None) -> bool:
@@ -239,7 +239,7 @@ def _generate_openai_compatible(
         ],
         "max_completion_tokens": max(1, min(int(max_output_tokens or 2048), 16_000)),
     }, ensure_ascii=False).encode("utf-8")
-    headers = {"Accept": "application/json", "Content-Type": "application/json", "User-Agent": "ApplyPath/0.1"}
+    headers = {"Accept": "application/json", "Content-Type": "application/json", "User-Agent": "Hirondesk/0.1"}
     if key:
         headers["Authorization"] = "Bearer " + key
     payload_data = json.loads(payload.decode("utf-8"))

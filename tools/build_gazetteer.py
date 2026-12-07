@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build ApplyPath's compact, offline GeoNames place index.
+"""Build Hirondesk's compact, offline GeoNames place index.
 
 The upstream alternateNamesV2 archive is large. This script streams it and
 keeps only alternate names for cities15000, first-level regions, and countries
@@ -31,7 +31,7 @@ LANGUAGES = ("en", "de", "fr", "es", "it")
 
 
 def download(url: str, destination: Path) -> None:
-    request = urllib.request.Request(url, headers={"User-Agent": "ApplyPath gazetteer builder"})
+    request = urllib.request.Request(url, headers={"User-Agent": "Hirondesk gazetteer builder"})
     with urllib.request.urlopen(request, timeout=90) as response, destination.open("wb") as target:
         while chunk := response.read(1024 * 1024):
             target.write(chunk)
@@ -159,7 +159,7 @@ def serialise(place: dict) -> dict:
 
 
 def build(output: Path, source_files: dict[str, Path] | None = None) -> tuple[int, int]:
-    with tempfile.TemporaryDirectory(prefix="applypath-geonames-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="hirondesk-geonames-") as temporary:
         temporary_path = Path(temporary)
         local_files: dict[str, Path] = dict(source_files or {})
         if not local_files:
