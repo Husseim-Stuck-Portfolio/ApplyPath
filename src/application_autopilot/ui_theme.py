@@ -48,9 +48,8 @@ CSS = """
      With the tighter sidebar gap above, that pulls custom HTML (brand, section labels,
      Search pulse card) under the next element, so reset it here. */
   [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] { margin-bottom: 0; }
-  .ap-brand { display: flex; align-items: center; gap: .6rem; margin: .2rem 0 .1rem; }
-  .ap-brand-mark { width: 2.2rem; height: 2.2rem; border-radius: 12px; display: grid; place-items: center; background: linear-gradient(135deg,#2bc0b2,#2f6fb0); font-size: 1.15rem; box-shadow: 0 6px 16px rgba(43,192,178,.35); }
-  .ap-brand-name { font-weight: 800; letter-spacing: .08em; font-size: .95rem; color: #fff; }
+  .ap-brand { display: flex; flex-direction: column; align-items: flex-start; gap: .3rem; margin: .2rem 0 .3rem; }
+  .ap-brand-logo { height: 2.3rem; width: auto; display: block; }
   .ap-brand-sub { font-size: .72rem; color: #9fb6c8; }
   .ap-nav-section { font-size: .68rem; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: #7f9bb1 !important; margin: .9rem 0 .15rem .35rem; }
   .ap-side-progress { background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.08); border-radius: 12px; padding: .65rem .75rem; margin-top: .4rem; }

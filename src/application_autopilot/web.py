@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import csv
 import json
 import hashlib
@@ -6324,11 +6325,19 @@ def _current_page() -> str:
     return page
 
 
+BRAND_DIR = Path(__file__).with_name("resources") / "brand"
+
+
+def _brand_image(name: str) -> str:
+    """A logo file from resources/brand as a data URI, for HTML in the page."""
+    return "data:image/svg+xml;base64," + base64.b64encode((BRAND_DIR / name).read_bytes()).decode("ascii")
+
+
 def _sidebar(page: str, jobs: list[dict], hidden_duplicates: list[dict], counts: dict, badges: dict[str, int]) -> None:
     with st.sidebar:
         st.markdown(
-            '<div class="ap-brand"><div class="ap-brand-mark">🧭</div><div><div class="ap-brand-name">Hirondesk</div>'
-            '<div class="ap-brand-sub">Free · runs on your computer</div></div></div>',
+            f'<div class="ap-brand"><img class="ap-brand-logo" src="{_brand_image("hirondesk-logo-on-dark.svg")}" alt="Hirondesk">'
+            '<div class="ap-brand-sub">Free · runs on your computer</div></div>',
             unsafe_allow_html=True,
         )
         query = st.text_input("Quick find", placeholder="🔍  Find a role or company", key="sidebar_quick_find", label_visibility="collapsed")
@@ -6552,7 +6561,7 @@ def main() -> None:
         _install_project_skills(PROJECT_ROOT)
     except Exception:
         pass
-    st.set_page_config(page_title="Hirondesk", page_icon="🧭", layout="wide", initial_sidebar_state="expanded")
+    st.set_page_config(page_title="Hirondesk", page_icon=str(BRAND_DIR / "hirondesk-icon-128.png"), layout="wide", initial_sidebar_state="expanded")
     _apply_theme()
     if st.session_state.get("quitting"):
         _stopped_page()

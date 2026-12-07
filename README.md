@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="src/application_autopilot/resources/brand/hirondesk-logo-on-dark.svg">
+    <img src="src/application_autopilot/resources/brand/hirondesk-logo-on-light.svg" alt="Hirondesk" width="380">
+  </picture>
+</p>
+
 # Hirondesk
 
 *Hirondesk was called ApplyPath until version 0.2.0. Existing installations keep working and update normally; the old `applypath` command still works.*
