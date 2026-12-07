@@ -72,7 +72,7 @@ cd "$(dirname "$0")" || exit 1
 exec ./run.sh
 LAUNCHER_EOF
   chmod +x "$LAUNCHER"
-  echo "Hirondesk is installed. Start it by double-clicking Hirondesk.command in this folder, or with ./run.sh"
+  [[ "$UPDATE" == "1" ]] || echo "Hirondesk is installed. Start it by double-clicking Hirondesk.command in this folder, or with ./run.sh"
 
   # Optional Desktop shortcut: only with the user's consent, and only when someone can answer.
   if [[ -t 0 && "$UPDATE" == "0" ]]; then
@@ -94,5 +94,5 @@ LAUNCHER_EOF
     fi
   fi
 else
-  echo "Hirondesk is installed. Start it with ./run.sh"
+  [[ "$UPDATE" == "1" ]] || echo "Hirondesk is installed. Start it with ./run.sh"
 fi

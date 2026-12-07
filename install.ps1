@@ -47,4 +47,4 @@ if ($Update -and (Test-Path $Stamp) -and ((Get-Content $Stamp -Raw).Trim() -eq $
     & $EnvPython -m playwright install chromium
     Set-Content -Path $Stamp -Value $Fingerprint
 }
-Write-Output "Hirondesk is installed. Start it with .\run.ps1"
+if (-not $Update) { Write-Output "Hirondesk is installed. Start it with .\run.ps1" }

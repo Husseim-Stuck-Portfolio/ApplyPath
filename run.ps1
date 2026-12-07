@@ -11,4 +11,8 @@ if ($LASTEXITCODE -eq 0 -and $Url) {
     exit 0
 }
 $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $Root ".playwright-browsers"
-& $Streamlit run src/application_autopilot/web.py --server.address=127.0.0.1 --browser.gatherUsageStats=false
+$Options = @("--server.address=127.0.0.1", "--browser.gatherUsageStats=false")
+# After an update: no new browser tab (the page that started the update reloads itself), same port as before.
+if ($env:HIRONDESK_NO_BROWSER) { $Options += "--server.headless=true" }
+if ($env:HIRONDESK_PORT) { $Options += "--server.port=$($env:HIRONDESK_PORT)" }
+& $Streamlit run src/application_autopilot/web.py @Options

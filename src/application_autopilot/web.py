@@ -6396,7 +6396,8 @@ def _update_button(tag: str, key: str) -> None:
     allowed, reason = self_update.can_update(PROJECT_ROOT)
     if st.button(f"Update to {tag}", type="primary", key=key, disabled=not allowed, help=reason or None):
         try:
-            self_update.start(PROJECT_ROOT, database_path().parent, tag, installed=_installed_release())
+            self_update.start(PROJECT_ROOT, database_path().parent, tag, installed=_installed_release(),
+                              port=int(st.get_option("server.port")))
         except self_update.UpdateError as exc:
             st.error(f"{exc} You can update by hand in a terminal, in the Hirondesk folder:")
             st.code(self_update.manual_steps(tag), language=None)
@@ -6458,10 +6459,11 @@ def _record_dashboard(data_dir: str, pid: int) -> None:
 def _update_started_notice() -> bool:
     tag = st.session_state.get("update_started")
     if tag:
-        st.success(
-            f"Updating to Hirondesk {tag} in the window that just opened. This page stops in a moment; "
-            "Hirondesk reopens in your browser when the update is done. Your data is not touched."
-        )
+        st.success(f"Updating to Hirondesk {tag} in the window that just opened. This page comes back by itself.")
+        # Covers the page (and Streamlit's "Connection error" box) until the new version answers, then reloads.
+        import streamlit.components.v1 as components
+
+        components.html(self_update.overlay_html(tag), height=0)
     return bool(tag)
 
 
