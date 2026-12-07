@@ -16,7 +16,7 @@ from application_autopilot.private_store import load_json, save_json
 
 QUEUE_FILE = "ai_task_queue.json"
 BATCH = 10
-KINDS = {"answer_draft": "Draft answers", "translate_german": "German translations"}
+KINDS = {"answer_draft": "Draft answers", "translate_german": "German translations", "translate": "Language-pair translations"}
 
 _LOCK = threading.RLock()
 _WORKER: threading.Thread | None = None
@@ -182,24 +182,42 @@ def _draft(batch: list[dict], project_root: Path, data_dir=None) -> None:
     save_answer_drafts({key: {k: v for k, v in value.items() if k != "writing"} for key, value in drafts.items()}, data_dir=_folder(data_dir))
 
 
+def _source_for(entry: dict, entries: list[dict]) -> tuple[str, list[str], str, bool]:
+    """(source question, its phrasings, source answer, whether the question itself needs translating) for a paired row."""
+    source_entry = next((item for item in entries if item.get("pair_key") and item.get("pair_key") == entry.get("pair_key")
+                         and item.get("id") != entry.get("id")), {})
+    question = str(entry.get("translation_source_question") or source_entry.get("question") or "")
+    aliases = list(entry.get("translation_source_aliases") or [])
+    translate_question = bool(entry.get("translation_source_question"))
+    if translate_question and not aliases:
+        aliases = list(source_entry.get("aliases") or [])
+    answer = str(entry.get("translation_source_answer") or source_entry.get("answer") or "")
+    return question, aliases, answer, translate_question
+
+
 def _translate(batch: list[dict], data_dir=None) -> None:
-    from application_autopilot.application_answers import normalize_answer_language, save_translation_drafts
-    from application_autopilot.translation import translate_application_answers_batch
+    """Translate paired rows into their own language (German or English) and save them as unapproved drafts."""
+    from application_autopilot.application_answers import save_translation_draft, save_translation_drafts
+    from application_autopilot.translation import translate_application_answer, translate_application_answers_batch
 
     entries = _catalog(data_dir)["answers"]
     by_id = {str(entry.get("id")): entry for entry in entries}
-    groups = []
+    provider = batch[0].get("provider") or "default"
+    grouped: dict[str, list[dict]] = {}
     for item in batch:
         target = by_id.get(item["entry_id"])
         if not target:
             continue
-        source = next((entry for entry in entries if entry.get("id") != target.get("id") and entry.get("pair_key")
-                       and entry.get("pair_key") == target.get("pair_key") and normalize_answer_language(entry.get("language")) == "english"
-                       and str(entry.get("answer") or "").strip()), None)
-        if source:
-            groups.append({"id": target["id"], "question": str(source.get("question") or ""), "aliases": list(source.get("aliases") or []),
-                           "answer": str(source.get("answer") or "")})
-    if not groups:
-        return
-    translations = translate_application_answers_batch(groups, target_language="German", provider_key=batch[0].get("provider") or "default")
-    save_translation_drafts(translations, data_dir=_folder(data_dir))
+        question, aliases, answer, translate_question = _source_for(target, entries)
+        language = "English" if str(target.get("language") or "").casefold().startswith(("en", "english")) else "German"
+        if answer and question:
+            # rows with a source answer go together in one request per language
+            grouped.setdefault(language, []).append({"id": target["id"], "question": question, "aliases": aliases, "answer": answer})
+            continue
+        translated = translate_application_answer(question=question or str(target.get("question") or ""), aliases=aliases, answer=answer,
+                                                  translate_question=translate_question or not answer, target_language=language,
+                                                  provider_key=provider)
+        save_translation_draft(target["id"], translated, data_dir=_folder(data_dir))
+    for language, groups in grouped.items():
+        translations = translate_application_answers_batch(groups, target_language=language, provider_key=provider)
+        save_translation_drafts(translations, data_dir=_folder(data_dir))

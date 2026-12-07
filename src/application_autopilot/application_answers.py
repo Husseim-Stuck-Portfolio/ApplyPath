@@ -123,10 +123,12 @@ def load_answer_catalog(data_dir: str | Path | None = None) -> dict:
             "updated_at": str(item.get("updated_at") or ""),
         })
     seeded_keys = value.get("seeded_keys") if isinstance(value, dict) and isinstance(value.get("seeded_keys"), list) else []
+    deleted = value.get("deleted_questions") if isinstance(value, dict) and isinstance(value.get("deleted_questions"), list) else []
     return {
         "schema_version": 2,
         "answers": cleaned,
         "seeded_keys": list(dict.fromkeys(str(item) for item in seeded_keys if str(item))),
+        "deleted_questions": sorted({normalize_question(item) for item in deleted if normalize_question(item)}),
     }
 
 
@@ -204,10 +206,12 @@ def save_answer_catalog(catalog: dict, data_dir: str | Path | None = None) -> Pa
         })
     _validate_unambiguous_approved_phrasings(cleaned)
     seeded = catalog.get("seeded_keys", normalized_catalog.get("seeded_keys", []))
+    deleted = catalog.get("deleted_questions", normalized_catalog.get("deleted_questions", []))
     payload = {
         "schema_version": 2,
         "updated_at": _stamp(),
         "seeded_keys": list(dict.fromkeys(str(item) for item in seeded if str(item))),
+        "deleted_questions": sorted({normalize_question(item) for item in deleted if normalize_question(item)}),
         "answers": cleaned,
     }
     descriptor, temp_name = tempfile.mkstemp(prefix=".application-answers-", dir=target.parent)
@@ -680,6 +684,65 @@ def save_answer(
     return entry
 
 
+MIN_QUESTION_LENGTH = 5
+
+
+def is_short_question(question: object) -> bool:
+    """Shorter than 5 characters ("Ort", "PLZ", "?"): too short to be a question worth keeping or sharing."""
+    return len(" ".join(str(question or "").split())) < MIN_QUESTION_LENGTH
+
+
+def _short_entry(item: dict) -> bool:
+    return all(is_short_question(phrase) for phrase in _entry_phrasings(item))
+
+
+def is_blocked_question(question: object, catalog: dict | None = None, data_dir: str | Path | None = None) -> bool:
+    """True for a question that must not be added to the library: too short, or deleted permanently."""
+    if is_short_question(question):
+        return True
+    catalog = catalog if catalog is not None else load_answer_catalog(data_dir)
+    return normalize_question(question) in set(catalog.get("deleted_questions") or [])
+
+
+def delete_questions_permanently(entry_ids: list[str] | set[str], data_dir: str | Path | None = None) -> int:
+    """Delete question groups and their translations for good: their wordings are remembered so
+    application forms, the community and the starter questions never add them again. Returns how many rows went."""
+    catalog = load_answer_catalog(data_dir)
+    wanted = {str(item) for item in entry_ids if str(item)}
+    pair_keys = {item.get("pair_key") for item in catalog["answers"] if item["id"] in wanted and item.get("pair_key")}
+    doomed = [item for item in catalog["answers"] if item["id"] in wanted or (item.get("pair_key") and item.get("pair_key") in pair_keys)]
+    if not doomed:
+        return 0
+    gone = {item["id"] for item in doomed}
+    catalog["deleted_questions"] = sorted(set(catalog.get("deleted_questions") or [])
+                                          | {normalize_question(phrase) for item in doomed for phrase in _entry_phrasings(item)})
+    catalog["answers"] = [item for item in catalog["answers"] if item["id"] not in gone]
+    save_answer_catalog(catalog, data_dir)
+    return len(doomed)
+
+
+def restore_deleted_questions(data_dir: str | Path | None = None) -> int:
+    """Forget the permanently deleted wordings, so they can be added again. Returns how many were forgotten."""
+    catalog = load_answer_catalog(data_dir)
+    count = len(catalog.get("deleted_questions") or [])
+    if count:
+        catalog["deleted_questions"] = []
+        save_answer_catalog(catalog, data_dir)
+    return count
+
+
+def remove_short_questions(data_dir: str | Path | None = None) -> int:
+    """Delete questions shorter than 5 characters. An approved answer is kept, because autofill uses it
+    (it is still never shared). Returns how many rows were deleted."""
+    catalog = load_answer_catalog(data_dir)
+    keep = [item for item in catalog["answers"] if not _short_entry(item) or (item.get("approved_for_reuse") and item.get("answer"))]
+    removed = len(catalog["answers"]) - len(keep)
+    if removed:
+        catalog["answers"] = keep
+        save_answer_catalog(catalog, data_dir)
+    return removed
+
+
 def save_pending_question(
     question: str,
     *,
@@ -702,6 +765,9 @@ def save_pending_question(
     normalized = normalize_question(cleaned_question)
     entry = next((item for item in catalog["answers"] if normalized in {normalize_question(phrase) for phrase in _entry_phrasings(item)}), None)
     changed = False
+    if entry is None and is_blocked_question(cleaned_question, catalog):
+        # too short to be a real question, or you deleted it for good: never added again
+        return {"id": "", "question": cleaned_question, "aliases": [], "answer": "", "blocked": True}
     if entry is None:
         detected_language = str(language or detect_text_language(cleaned_question)[0])
         entry = {

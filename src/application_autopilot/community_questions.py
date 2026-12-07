@@ -138,6 +138,8 @@ def add_to_library(questions: list[dict], data_dir=None) -> int:
                                           language=str(row.get("language") or ""), data_dir=data_dir)
         except (KeyError, ValueError):
             continue
+        if entry.get("blocked"):
+            continue
         if str(entry.get("id")) not in known:
             known.add(str(entry.get("id")))
             added += 1
@@ -150,15 +152,17 @@ CHECK_EVERY_DAYS = 7
 
 def new_questions(questions: list[dict], data_dir=None) -> list[dict]:
     """Community questions whose wording (in that language) is not in the private library yet."""
-    from application_autopilot.application_answers import load_answer_catalog, normalize_answer_language, normalize_question
+    from application_autopilot.application_answers import is_blocked_question, load_answer_catalog, normalize_answer_language, normalize_question
 
+    catalog = load_answer_catalog(data_dir)
     known = set()
-    for item in load_answer_catalog(data_dir)["answers"]:
+    for item in catalog["answers"]:
         language = normalize_answer_language(item.get("language"))
         for text in [item.get("question"), *(item.get("aliases") or [])]:
             known.add((normalize_question(text), language))
     return [row for row in questions
-            if (normalize_question(row.get("text")), normalize_answer_language(row.get("language"))) not in known]
+            if (normalize_question(row.get("text")), normalize_answer_language(row.get("language"))) not in known
+            and not is_blocked_question(row.get("text"), catalog)]
 
 
 def weekly_check(data_dir=None, force: bool = False) -> dict:

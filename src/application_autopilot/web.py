@@ -26,7 +26,7 @@ from application_autopilot import job_portals, saved_for_later
 from application_autopilot.cli import _platform_search_url
 from application_autopilot.application_profile import PROFILE_FIELDS, load_application_profile, profile_path, save_application_profile
 from application_autopilot.application_insights import attach_posting_url, get_rxresume_application_snapshot, import_label, import_linked_applications, imported_application_ids, imported_posting_urls, recent_rxresume_imports
-from application_autopilot.application_answers import APPLICATION_ANSWER_CATEGORIES, CHOICE_TYPES, LEAVE_BLANK, answer_catalog_path, is_leave_blank, load_answer_catalog, matching_answer, normalize_answer_language, normalize_question, parse_question_phrasings, save_answer, save_answer_catalog, save_pending_question, save_translation_draft, save_translation_drafts, seed_default_questions, synchronize_translation_companions
+from application_autopilot.application_answers import APPLICATION_ANSWER_CATEGORIES, CHOICE_TYPES, LEAVE_BLANK, MIN_QUESTION_LENGTH, answer_catalog_path, is_leave_blank, is_short_question, load_answer_catalog, matching_answer, normalize_answer_language, normalize_question, parse_question_phrasings, remove_short_questions, save_answer, save_answer_catalog, save_pending_question, save_translation_draft, save_translation_drafts, seed_default_questions, synchronize_translation_companions
 from application_autopilot.application_preparation import build_application_brief, latest_unanswered_questions_file, load_unanswered_questions, save_prepared_pdf
 from application_autopilot.ai_job_extraction import JobExtractionError, extract_public_job_posting_with_ai
 from application_autopilot.ai_provider import claude_subscription_status, is_local_ai_endpoint, load_ai_settings, provider_label, provider_status, save_ai_settings, selected_ai_provider
@@ -1164,116 +1164,67 @@ def _answer_translation_queue(entries: list[dict], catalog: dict, data_dir: Path
             if st.button("Open Connections to choose an AI provider", key="answer_translation_open_connections"):
                 _navigate("Connections")
                 st.rerun()
-        else:
-            german_sources = []
-            for target in pending:
-                if normalize_answer_language(target.get("language")) != "german":
-                    continue
-                source = next((
-                    item for item in entries
-                    if item.get("id") != target.get("id")
-                    and item.get("pair_key")
-                    and item.get("pair_key") == target.get("pair_key")
-                    and normalize_answer_language(item.get("language")) == "english"
-                    and str(item.get("answer") or "").strip()
-                ), None)
-                if source:
-                    german_sources.append({"target": target, "source": source})
-            if german_sources:
-                import pandas as pd
+        # the table is shown even before AI is set up, so you can choose what to translate
+        import pandas as pd
+        from application_autopilot import ai_task_queue
 
-                st.markdown("### Translate several English answers into German")
-                st.caption(f"Select as many groups as you like; they wait in a queue and {ai_provider_name} translates them ten at a time in the background. {ai_provider_name} receives only the selected English questions, phrasings, and answers. Each returned German row remains an unapproved draft.")
-                selection_rows = [{
-                    "id": pair["target"]["id"],
-                    "Translate": False,
-                    "Question phrasings": _answer_phrasing_cell(pair["source"]),
-                    "English answer": str(pair["source"].get("answer") or ""),
-                    "German row": str(pair["target"].get("question") or ""),
-                } for pair in german_sources]
-                generation = int(st.session_state.get("answer_translation_batch_generation", 0))
-                table_key = web_pages.table_select_all(f"answer_translation_batch_table_{generation}", selection_rows, [("Translate", "Select all")])
-                frame = pd.DataFrame(selection_rows).set_index("id")
-                edited = st.data_editor(
-                    frame,
-                    key=table_key,
-                    hide_index=True,
-                    width="stretch",
-                    num_rows="fixed",
-                    column_config={
-                        "Translate": st.column_config.CheckboxColumn("Select", width="small"),
-                        "Question phrasings": st.column_config.TextColumn("English question group", width="large", disabled=True),
-                        "English answer": st.column_config.TextColumn("English answer", width="large", disabled=True),
-                        "German row": st.column_config.TextColumn("German companion", width="medium", disabled=True),
-                    },
-                )
-                selected_pairs = []
-                for pair in german_sources:
-                    try:
-                        selected = bool(edited.loc[pair["target"]["id"]].get("Translate"))
-                    except (KeyError, TypeError):
-                        selected = False
-                    if selected:
-                        selected_pairs.append(pair)
-                consent = st.checkbox(
-                    f"I agree to send only the selected question groups and answers to {ai_provider_name} for German translation",
-                    key=f"answer_translation_batch_consent_{generation}",
-                    help=f"The candidate profile, CV, job description, and other answer groups are not included. {ai_provider_name} processes this content under its own privacy and billing terms.",
-                )
-                st.caption("Only the selected text is sent. Review every draft before approving exact-match reuse.")
-                if st.button(
-                    f"Queue {len(selected_pairs)} German translation(s) for {ai_provider_name}",
-                    type="primary",
-                    disabled=not selected_pairs or not consent,
-                    key=f"answer_translation_batch_button_{generation}",
-                ):
-                    from application_autopilot import ai_task_queue
-
-                    added = ai_task_queue.enqueue("translate_german", [pair["target"]["id"] for pair in selected_pairs], provider=ai_provider)
-                    ai_task_queue.ensure_worker(PROJECT_ROOT)
-                    st.session_state["answer_translation_batch_generation"] = generation + 1
-                    st.toast(f"{added} translation(s) queued.")
-                    st.rerun()
-                web_pages.ai_queue_panel("translate_german", str(PROJECT_ROOT))
-                st.divider()
+        queued = ai_task_queue.queued_ids("translate") | ai_task_queue.queued_ids("translate_german")
+        rows = []
         for entry in pending:
-            source_question, source_aliases, source_answer, translate_question = _translation_source(entry, entries)
-            target_language = str(entry.get("language") or "German")
-            title = str(entry.get("question") or source_question or "Untranslated application question")
-            with st.container(border=True):
-                st.markdown(f"**{html_lib.escape(title)}** · {target_language} draft")
-                if source_question:
-                    st.caption("Source question: " + source_question)
-                if source_answer:
-                    st.markdown("**Source answer**")
-                    st.write(source_answer)
-                if not ai_provider_ready:
-                    continue
-                consent = st.checkbox(
-                    f"Send only this question group and its answer to {ai_provider_name} for translation into {target_language}",
-                    key=f"answer_translation_consent_{entry['id']}",
-                    help=f"The job description, CV, and other library answers are not included. {ai_provider_name} receives only the selected question groups and answers; its billing and privacy terms apply.",
-                )
-                if st.button(
-                    f"Draft with {ai_provider_name}",
-                    disabled=not consent,
-                    key=f"answer_translation_button_{entry['id']}",
-                ):
-                    try:
-                        with st.spinner(f"Translating this question group into {target_language}…"):
-                            translated = translate_application_answer(
-                                question=source_question or title,
-                                aliases=source_aliases,
-                                answer=source_answer,
-                                translate_question=translate_question,
-                                target_language=target_language,
-                                provider_key=ai_provider,
-                            )
-                            save_translation_draft(entry["id"], translated, data_dir=data_dir)
-                        st.success("Translation saved as an unapproved draft. Review the wording and final approval checkbox in the table.")
-                        st.rerun()
-                    except (OSError, ValueError, TranslationError) as exc:
-                        st.error(str(exc))
+            source_question, _aliases, source_answer, _translate_question = _translation_source(entry, entries)
+            rows.append({
+                "id": entry["id"],
+                "Translate": False,
+                "Question": str(entry.get("question") or source_question or "Untranslated application question"),
+                "Into": str(entry.get("language") or "German"),
+                "Source question": source_question,
+                "Source answer": source_answer,
+                "Status": "In the queue" if entry["id"] in queued else "Waiting for translation",
+            })
+        st.caption(f"Select the rows to translate (or Select all). They wait in a queue and {ai_provider_name} translates them ten at a time in the background. "
+                   f"{ai_provider_name} receives only the selected questions, phrasings and answers. Every translation stays an unapproved draft.")
+        generation = int(st.session_state.get("answer_translation_batch_generation", 0))
+        table_key = web_pages.table_select_all(f"answer_translation_batch_table_{generation}", rows, [("Translate", "Select all")])
+        edited = st.data_editor(
+            pd.DataFrame(rows).set_index("id"),
+            key=table_key,
+            hide_index=True,
+            width="stretch",
+            num_rows="fixed",
+            column_config={
+                "Translate": st.column_config.CheckboxColumn("Select", width="small"),
+                "Question": st.column_config.TextColumn("Question", width="large", disabled=True),
+                "Into": st.column_config.TextColumn("Into", width="small", disabled=True),
+                "Source question": st.column_config.TextColumn("Source question", width="medium", disabled=True),
+                "Source answer": st.column_config.TextColumn("Source answer", width="large", disabled=True),
+                "Status": st.column_config.TextColumn("Status", width="small", disabled=True),
+            },
+        )
+        selected_ids = []
+        for entry in pending:
+            try:
+                if bool(edited.loc[entry["id"]].get("Translate")):
+                    selected_ids.append(entry["id"])
+            except (KeyError, TypeError):
+                continue
+        consent = st.checkbox(
+            f"I agree to send only the selected question groups and answers to {ai_provider_name} for translation",
+            key=f"answer_translation_batch_consent_{generation}",
+            help=f"The candidate profile, CV, job description, and other answer groups are not included. {ai_provider_name} processes this content under its own privacy and billing terms.",
+        )
+        if st.button(
+            f"Queue {len(selected_ids)} translation(s) for {ai_provider_name}",
+            type="primary",
+            disabled=not selected_ids or not consent or not ai_provider_ready,
+            key=f"answer_translation_batch_button_{generation}",
+        ):
+            added = ai_task_queue.enqueue("translate", selected_ids, provider=ai_provider)
+            ai_task_queue.ensure_worker(PROJECT_ROOT)
+            st.session_state["answer_translation_batch_generation"] = generation + 1
+            st.toast(f"{added} translation(s) queued.")
+            st.rerun()
+        web_pages.ai_queue_panel("translate", str(PROJECT_ROOT))
+        web_pages.ai_queue_panel("translate_german", str(PROJECT_ROOT))
 
 
 def _answer_review_table(entries: list[dict], catalog: dict, data_dir: Path, widget_key: str) -> None:
@@ -1561,6 +1512,52 @@ def _community_share_dialog(selected: list[dict], shared_before: set[str], data_
             st.rerun()
 
 
+@st.dialog("Delete questions permanently")
+def _community_delete_dialog(question_ids: list[str], entries: list[dict], data_dir: Path) -> None:
+    """Confirm, then delete the questions with their answers and translations; their wording is never added again."""
+    from application_autopilot.application_answers import delete_questions_permanently
+
+    chosen = [item for item in entries if str(item.get("id")) in set(question_ids)]
+    st.markdown(f"**{len(chosen)} question(s)** will be deleted from your answer library, together with their answers and translations. "
+                "Application forms and the community will not add them again. This cannot be undone.")
+    for item in chosen[:15]:
+        st.markdown(f"- {str(item.get('question') or '')[:160]}")
+    if len(chosen) > 15:
+        st.caption(f"…and {len(chosen) - 15} more.")
+    sure = st.checkbox("Yes, delete them permanently", key="community_delete_sure")
+    if st.button("🗑️ Delete permanently", type="primary", disabled=not sure, width="stretch", key="community_delete_confirm"):
+        removed = delete_questions_permanently(question_ids, data_dir)
+        st.session_state.pop("community_delete_sure", None)
+        st.session_state["community_deleted"] = removed
+        st.rerun()
+
+
+def _community_delete_section(to_share: list[dict], entries: list[dict], never: set[str], data_dir: Path) -> None:
+    """Pick any of your questions (waiting to be shared or kept private) and delete them for good."""
+    from application_autopilot.application_answers import load_answer_catalog, restore_deleted_questions
+
+    candidates = to_share + [item for item in entries if str(item.get("id")) in never]
+    deleted_count = len(load_answer_catalog(data_dir).get("deleted_questions") or [])
+    if not candidates and not deleted_count:
+        return
+    with st.container(border=True):
+        st.markdown("**🗑️ Delete questions permanently**")
+        st.caption("Deleted questions leave your answer library with their answers and translations, and are never added again by "
+                   "application forms or the community. Questions shorter than 5 characters are deleted automatically.")
+        if candidates:
+            labels = {str(item.get("id")): str(item.get("question") or "")[:130] for item in candidates}
+            doomed = st.multiselect("Questions to delete", list(labels), format_func=labels.get, key="community_delete_pick",
+                                    placeholder="Choose the questions to delete")
+            if st.button(f"🗑️ Delete {len(doomed)} question(s) permanently", key="community_delete_btn", disabled=not doomed):
+                _community_delete_dialog(doomed, entries, data_dir)
+        if deleted_count:
+            st.caption(f"{deleted_count} deleted wording(s) are blocked from coming back.")
+            if st.button("Allow deleted questions to come back", key="community_delete_restore",
+                         help="Forgets the deleted wordings. Nothing comes back now; they can be added again the next time a form or the community has them."):
+                restore_deleted_questions(data_dir)
+                st.rerun()
+
+
 def _community_questions_box(entries: list[dict], data_dir: Path) -> None:
     """Answer library, top of the page: the bar and one Share button; everything else opens on demand. Answers never leave."""
     from application_autopilot import community_questions as community
@@ -1569,16 +1566,22 @@ def _community_questions_box(entries: list[dict], data_dir: Path) -> None:
 
     with st.container(border=True):
         st.markdown("### 🌍 Share questions with the Hirondesk community")
+        deleted_now = st.session_state.pop("community_deleted", 0)
+        if deleted_now:
+            st.success(f"🗑️ {deleted_now} question(s) deleted permanently.")
         celebrated = st.session_state.pop("community_celebrate", 0)
         if celebrated:
             _community_celebration(celebrated)
         shared_before = set(load_json("community_shared.json", [], data_dir) or [])
         # merged wordings: {dropped question id: id of the wording kept}; only the kept one is shared
         merged = dict(load_json("community_merged.json", {}, data_dir) or {})
+        # questions you chose never to share: they stay in your library but leave the share list for good
+        never = set(load_json("community_never_share.json", [], data_dir) or [])
         # questions you met or added yourself; Hirondesk's own starter questions and the community's are already shared
         to_share = [item for item in entries if str(item.get("question") or "").strip()
                     and item.get("source") not in {"community", "seeded_draft", "paired_translation"}
-                    and str(item.get("id")) not in shared_before and str(item.get("id")) not in merged]
+                    and str(item.get("id")) not in shared_before and str(item.get("id")) not in merged
+                    and str(item.get("id")) not in never and not is_short_question(item.get("question"))]
         _community_bar(len(to_share))
         button_slot = st.container()  # filled below, once the selection in the details is known
         configured = community.is_configured()
@@ -1617,6 +1620,30 @@ def _community_questions_box(entries: list[dict], data_dir: Path) -> None:
             if len(labels) > COMMUNITY_SHARE_LIMIT:
                 st.caption(f"{len(labels) - len(selected_ids)} more question(s) are waiting; they will be selected after this share.")
             selected = [item for item in to_share if str(item.get("id")) in set(selected_ids)]
+            # only the questions offered in this round (the first 50) count as unticked, not the ones still waiting their turn
+            unticked = [question_id for question_id in list(labels)[:COMMUNITY_SHARE_LIMIT] if question_id not in set(selected_ids)]
+            if unticked:
+                never_col, delete_col = st.columns(2)
+                if never_col.button(f"🚫 Never share the {len(unticked)} unticked question(s)", key="community_never_share", width="stretch",
+                                    help="They stay in your answer library but are removed from this share list for good, so they are not offered again."):
+                    save_json("community_never_share.json", sorted(never | set(unticked)), data_dir)
+                    st.toast(f"{len(unticked)} question(s) will not be offered for sharing again.")
+                    st.rerun()
+                if delete_col.button(f"🗑️ Delete the {len(unticked)} unticked question(s) permanently", key="community_delete_unticked", width="stretch",
+                                     help="Removes them from your answer library, with their answers and translations. Forms and the community never add them again."):
+                    _community_delete_dialog(unticked, entries, data_dir)
+            _community_delete_section(to_share, entries, never, data_dir)
+            if never:
+                kept_private = [item for item in entries if str(item.get("id")) in never]
+                with st.container(border=True):
+                    st.markdown(f"**🚫 {len(kept_private)} question(s) you chose never to share**")
+                    restore = st.multiselect("Allow sharing again for", [str(item.get("id")) for item in kept_private],
+                                             format_func=lambda question_id: next((str(item.get("question") or "")[:130] for item in kept_private
+                                                                                   if str(item.get("id")) == question_id), question_id),
+                                             key="community_never_restore")
+                    if restore and st.button(f"Allow sharing again for {len(restore)} question(s)", key="community_never_restore_btn"):
+                        save_json("community_never_share.json", sorted(never - set(restore)), data_dir)
+                        st.rerun()
             if not configured:
                 st.warning("Sharing is not connected to the community server in this copy yet: the Supabase project URL and publishable key "
                            "are missing from `data/community.json` (setup steps in `community/README.md`). Until then you can download the questions as a file.")
@@ -1674,6 +1701,9 @@ def _answer_library_tab(jobs: list[dict] | None = None) -> None:
         add_bundled_questions(data_dir)
     except Exception:  # a damaged seed file must not break the library
         pass
+    short_removed = remove_short_questions(data_dir)  # "Ort", "PLZ", "?": too short to be questions
+    if short_removed:
+        st.toast(f"{short_removed} question(s) shorter than {MIN_QUESTION_LENGTH} characters were deleted.")
     catalog = load_answer_catalog(data_dir)
     entries = catalog["answers"]
     _community_questions_box(entries, data_dir)

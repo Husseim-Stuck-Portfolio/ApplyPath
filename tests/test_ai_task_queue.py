@@ -69,6 +69,25 @@ class AiTaskQueueTests(unittest.TestCase):
             self.wait()
         self.assertEqual(sorted(sent), ["a", "b"])
 
+    def test_translation_goes_into_each_rows_own_language(self):
+        entries = [
+            {"id": "en1", "pair_key": "p1", "language": "English", "question": "Why us?", "answer": "Because."},
+            {"id": "de1", "pair_key": "p1", "language": "German", "question": "", "translation_state": "needs_translation"},
+            {"id": "de2", "pair_key": "p2", "language": "German", "question": "Warum wir?", "answer": "Weil."},
+            {"id": "en2", "pair_key": "p2", "language": "English", "question": "", "translation_state": "needs_translation"},
+        ]
+        calls = []
+
+        def fake_batch(groups, *, target_language, provider_key):
+            calls.append((target_language, [group["id"] for group in groups]))
+            return {group["id"]: {"question": "x", "aliases": [], "answer": "y"} for group in groups}
+
+        with mock.patch.object(queue, "_catalog", lambda data_dir=None: {"answers": entries}), \
+                mock.patch("application_autopilot.translation.translate_application_answers_batch", fake_batch), \
+                mock.patch("application_autopilot.application_answers.save_translation_drafts", lambda *a, **k: None):
+            queue._translate([{"entry_id": "de1", "provider": "default"}, {"entry_id": "en2", "provider": "default"}])
+        self.assertEqual(sorted(calls), [("English", ["en2"]), ("German", ["de1"])])
+
 
 if __name__ == "__main__":
     unittest.main()
