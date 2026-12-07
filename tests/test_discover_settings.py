@@ -90,7 +90,7 @@ class SidebarFooterTests(DiscoverSettingsTests):
     def test_development_copy_shows_quit_but_no_update_check(self):
         with mock.patch.object(update, "installed_version", return_value=None):
             app = self.tab()
-        self.assertIn("ApplyPath · development copy", [caption.value for caption in app.sidebar.caption])
+        self.assertIn("Hirondesk · development copy", [caption.value for caption in app.sidebar.caption])
         self.assertIn("Quit", self.sidebar_buttons(app))
         self.assertNotIn("Check for updates", self.sidebar_buttons(app))
 
@@ -105,17 +105,17 @@ class SidebarFooterTests(DiscoverSettingsTests):
         with mock.patch.dict(os.environ, {update.FAKE_VERSION_VARIABLE: "v0.1.0"}), \
                 mock.patch.object(update, "fetch_releases", return_value=update.clean_releases(releases)):
             app = self.tab()
-            self.assertIn("ApplyPath v0.1.0", [caption.value for caption in app.sidebar.caption])
+            self.assertIn("Hirondesk v0.1.0", [caption.value for caption in app.sidebar.caption])
             app.sidebar.button(key="sidebar_check_updates").click().run()
         return app
 
     def test_check_for_updates_shows_the_banner_even_before_the_daily_check_is_turned_on(self):
-        app = self.check_now([{"tag_name": "v0.2.0", "name": "ApplyPath v0.2.0", "body": "New"}])
-        self.assertTrue(any("ApplyPath v0.2.0 is out" in item.value for item in app.markdown))
-        self.assertIn("ApplyPath v0.2.0 is out: see the banner above.", [caption.value for caption in app.sidebar.caption])
+        app = self.check_now([{"tag_name": "v0.2.0", "name": "Hirondesk v0.2.0", "body": "New"}])
+        self.assertTrue(any("Hirondesk v0.2.0 is out" in item.value for item in app.markdown))
+        self.assertIn("Hirondesk v0.2.0 is out: see the banner above.", [caption.value for caption in app.sidebar.caption])
 
     def test_check_for_updates_when_up_to_date(self):
-        app = self.check_now([{"tag_name": "v0.1.0", "name": "ApplyPath v0.1.0", "body": ""}])
+        app = self.check_now([{"tag_name": "v0.1.0", "name": "Hirondesk v0.1.0", "body": ""}])
         self.assertIn("You have the latest version.", [caption.value for caption in app.sidebar.caption])
         self.assertFalse(any("is out" in item.value for item in app.markdown))
 

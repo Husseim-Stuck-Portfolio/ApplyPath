@@ -19,7 +19,7 @@ from application_autopilot import update  # noqa: E402
 
 
 def release(tag, notes="", draft=False, prerelease=False):
-    return {"tag_name": tag, "name": f"ApplyPath {tag}", "body": notes, "html_url": f"https://example.com/{tag}",
+    return {"tag_name": tag, "name": f"Hirondesk {tag}", "body": notes, "html_url": f"https://example.com/{tag}",
             "published_at": "2026-12-04T10:00:00Z", "draft": draft, "prerelease": prerelease}
 
 
@@ -50,7 +50,7 @@ class MissedReleaseTests(unittest.TestCase):
 
     def test_whats_new_shows_every_missed_release(self):
         several = update.whats_new(update.missed_releases("v0.1.0", self.RELEASES))
-        self.assertLess(several.index("ApplyPath v0.3.0"), several.index("ApplyPath v0.2.0"))
+        self.assertLess(several.index("Hirondesk v0.3.0"), several.index("Hirondesk v0.2.0"))
         self.assertIn("Three", several)
         self.assertIn("Two", several)
         self.assertNotIn("One", several)
@@ -59,7 +59,7 @@ class MissedReleaseTests(unittest.TestCase):
     def test_note_headings_stay_below_release_titles(self):
         notes = update.clean_releases([release("v0.2.0", "## New\n- a\n### Fixed\n- b #3"), release("v0.1.1", "x")])
         text = update.whats_new(notes)
-        self.assertIn("#### ApplyPath v0.2.0", text)
+        self.assertIn("#### Hirondesk v0.2.0", text)
         self.assertIn("\n##### New", text)
         self.assertIn("\n##### Fixed", text)
         self.assertIn("- b #3", text)

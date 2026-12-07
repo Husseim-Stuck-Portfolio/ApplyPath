@@ -132,7 +132,7 @@ class EndToEndTests(unittest.TestCase):
             script = self_update.write_script(self.data, self.clone, tag, dashboard.pid)
             command = (["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)] if self.WINDOWS
                        else ["bash", str(script)])
-            environment = {**os.environ, "APPLYPATH_UPDATE_NO_PAUSE": "1", "APPLYPATH_UPDATE_DELAY": "0"}
+            environment = {**os.environ, "HIRONDESK_UPDATE_NO_PAUSE": "1", "HIRONDESK_UPDATE_DELAY": "0"}
             finished = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                       timeout=120, env=environment, stdin=subprocess.DEVNULL)
             dashboard.wait(timeout=10)  # the script stopped the dashboard

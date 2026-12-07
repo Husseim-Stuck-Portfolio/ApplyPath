@@ -70,7 +70,7 @@ def browser_support_status() -> dict[str, str | bool]:
         return {
             "available": False,
             "label": "Browser support is not installed",
-            "detail": "From the ApplyPath folder, run `./install.sh`, then restart the dashboard.",
+            "detail": "From the Hirondesk folder, run `./install.sh`, then restart the dashboard.",
         }
     try:
         from application_autopilot.autopilot_chrome import chrome_executable
@@ -79,7 +79,7 @@ def browser_support_status() -> dict[str, str | bool]:
             return {
                 "available": True,
                 "label": "Google Chrome detected",
-                "detail": "ApplyPath can use Google Chrome with its separate local browser profile.",
+                "detail": "Hirondesk can use Google Chrome with its separate local browser profile.",
             }
     except Exception:
         pass
@@ -100,12 +100,12 @@ def browser_support_status() -> dict[str, str | bool]:
         return {
             "available": False,
             "label": "Browser-assisted applications unavailable on macOS 13",
-            "detail": "Playwright no longer provides a compatible bundled Chromium for macOS 13. Install Google Chrome or upgrade macOS, then restart ApplyPath. Job search, tracking, and document preparation still work.",
+            "detail": "Playwright no longer provides a compatible bundled Chromium for macOS 13. Install Google Chrome or upgrade macOS, then restart Hirondesk. Job search, tracking, and document preparation still work.",
         }
     return {
         "available": False,
         "label": "No supported browser found",
-        "detail": "Run `./install.sh` again, or install Google Chrome, then restart ApplyPath.",
+        "detail": "Run `./install.sh` again, or install Google Chrome, then restart Hirondesk.",
     }
 
 
@@ -185,7 +185,7 @@ class ApplicationBrowserSession:
             from playwright.sync_api import sync_playwright
         except ImportError:
             raise BrowserApplyError(
-                "Browser support is not installed. From the ApplyPath folder run `./install.sh`, then restart the dashboard."
+                "Browser support is not installed. From the Hirondesk folder run `./install.sh`, then restart the dashboard."
             ) from None
 
         start_url = str(self.job.get("application_url") or self.job.get("url") or "")  # your direct company link wins
@@ -250,7 +250,7 @@ class ApplicationBrowserSession:
                 status = browser_support_status()
                 raise BrowserApplyError(
                     f"{status['label']}. {status['detail']} "
-                    "If the ApplyPath Chrome window is already open, quit it first and try again."
+                    "If the Hirondesk Chrome window is already open, quit it first and try again."
                 ) from launch_error
         pages = list(self._context.pages)
         self.page = pages[0] if pages else self._context.new_page()

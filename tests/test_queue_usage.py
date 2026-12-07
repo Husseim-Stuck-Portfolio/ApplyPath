@@ -188,9 +188,9 @@ class CommandRunnerTests(TempDir):
     def test_validation(self):
         self.assertEqual(command_runner.command_lines('cd "/x"\nsource .venv/bin/activate\napplication-autopilot rx resumes'), ["application-autopilot rx resumes"])
         # The current command name, shown by the dashboard for profile setup, must be accepted too.
-        self.assertEqual(command_runner.command_lines("applypath apply profile setup"), ["applypath apply profile setup"])
+        self.assertEqual(command_runner.command_lines("hirondesk apply profile setup"), ["hirondesk apply profile setup"])
         for bad in ("rm -rf /", "application-autopilot rx resumes; rm -rf /", "application-autopilot $(whoami)", "application-autopilot x | sh",
-                    "applypath apply profile setup; rm -rf /", "applypathx apply"):
+                    "hirondesk apply profile setup; rm -rf /", "hirondeskx apply"):
             with self.assertRaises(command_runner.CommandError):
                 command_runner.command_lines(bad)
 

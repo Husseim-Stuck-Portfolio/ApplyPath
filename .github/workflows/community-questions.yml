@@ -29,7 +29,7 @@ jobs:
           commit-message: "chore(questions): add approved community questions"
           title: "chore(questions): add approved community questions"
           body: |
-            New questions shared by ApplyPath users and approved in Supabase.
+            New questions shared by Hirondesk users and approved in Supabase.
             Only question wording, language and category; no answers or personal data.
             Check the wording, then merge so the next release ships them.
           add-paths: data/questions/public_seed.json

@@ -26,7 +26,7 @@ from pathlib import Path, PurePosixPath
 from urllib.request import Request, urlopen
 
 ARCHIVE_URL = "https://github.com/{repository}/archive/refs/tags/{tag}.zip"
-LOCAL_ARCHIVES_VARIABLE = "APPLYPATH_UPDATE_ARCHIVES"  # tests: a folder holding <tag>.zip files instead of GitHub
+LOCAL_ARCHIVES_VARIABLE = "HIRONDESK_UPDATE_ARCHIVES"  # tests: a folder holding <tag>.zip files instead of GitHub
 NEVER_TOUCHED = {".git", ".venv", ".application-autopilot", ".playwright-browsers", ".env"}
 
 
@@ -42,7 +42,7 @@ def download(repository: str, tag: str, folder: Path) -> Path:
             raise UpdateFailed(f"version {tag} could not be downloaded.")
         return path
     target = Path(folder) / f"{tag}.zip"
-    request = Request(ARCHIVE_URL.format(repository=repository, tag=tag), headers={"User-Agent": "ApplyPath-update"})
+    request = Request(ARCHIVE_URL.format(repository=repository, tag=tag), headers={"User-Agent": "Hirondesk-update"})
     try:
         with urlopen(request, timeout=60) as response, open(target, "wb") as handle:  # noqa: S310 - fixed https URL
             shutil.copyfileobj(response, handle)
@@ -68,7 +68,7 @@ def read_archive(path: Path) -> dict[str, tuple[bytes, int]]:
     except zipfile.BadZipFile as exc:
         raise UpdateFailed("the download is not a valid ZIP file.") from exc
     if "pyproject.toml" not in files:
-        raise UpdateFailed("the download does not look like ApplyPath.")
+        raise UpdateFailed("the download does not look like Hirondesk.")
     return files
 
 
@@ -94,7 +94,7 @@ def apply(root: Path, installed: dict[str, tuple[bytes, int]], new: dict[str, tu
     edited = changed_by_hand(root, installed)
     if edited:
         shown = ", ".join(edited[:5]) + (" and more" if len(edited) > 5 else "")
-        raise UpdateFailed(f"files in the ApplyPath folder were changed by hand ({shown}). Keep or undo those changes first.")
+        raise UpdateFailed(f"files in the Hirondesk folder were changed by hand ({shown}). Keep or undo those changes first.")
     to_remove = [name for name in installed if name not in new and (root / name).exists()]
     to_write = [name for name, (content, _mode) in new.items() if not ((root / name).is_file() and (root / name).read_bytes() == content)]
     saved, added = [], []
@@ -144,7 +144,7 @@ def _remove_empty_parents(root: Path, path: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Update ApplyPath installed from a release ZIP.")
+    parser = argparse.ArgumentParser(description="Update Hirondesk installed from a release ZIP.")
     sub = parser.add_subparsers(dest="action", required=True)
     run = sub.add_parser("apply")
     run.add_argument("--root", required=True)

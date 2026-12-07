@@ -1,7 +1,7 @@
 # Community questions: setup for maintainers
 
 Users share the **wording** of application and interview questions (never their answers).
-The questions go to a Supabase project run by the ApplyPath maintainers; users need no account.
+The questions go to a Supabase project run by the Hirondesk maintainers; users need no account.
 Once a week a GitHub Action copies the questions you approved into
 `data/questions/public_seed.json` and opens a pull request, so every new release ships them.
 

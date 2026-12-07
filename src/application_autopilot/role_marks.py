@@ -327,7 +327,7 @@ def _ics_escape(value: str) -> str:
 
 def ics_calendar(rows: list[dict]) -> str:
     """An .ics file with every dated, open interview (60 minutes when a time is known, else all day)."""
-    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//ApplyPath//Interviews//EN", "CALSCALE:GREGORIAN"]
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Hirondesk//Interviews//EN", "CALSCALE:GREGORIAN"]
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     for row in rows:
         day = _day(row.get("date"))

@@ -19,10 +19,12 @@ class Provider:
     name: str
     environment_name: str
     current_use: str
+    legacy_environment_name: str = ""  # read too, so .env files from before a rename keep working
 
 
 PROVIDERS = (
-    Provider("openai_compatible", "OpenAI-compatible AI endpoint", "APPLYPATH_AI_API_KEY", "Optional OpenAI-compatible text generation endpoint"),
+    Provider("openai_compatible", "OpenAI-compatible AI endpoint", "HIRONDESK_AI_API_KEY", "Optional OpenAI-compatible text generation endpoint",
+             legacy_environment_name="APPLYPATH_AI_API_KEY"),
     Provider("anthropic", "Claude · Anthropic API", "ANTHROPIC_API_KEY", "Job extraction and answer translation drafts"),
     Provider("openai", "OpenAI API", "OPENAI_API_KEY", "Job extraction and answer translation drafts"),
     Provider("google", "Google Gemini API", "GEMINI_API_KEY", "Available for a future reviewed provider workflow"),
@@ -141,6 +143,11 @@ def stored_api_key(provider_key: str) -> str | None:
         raise CredentialStoreError("The OS credential vault could not be read. Unlock it and try again.") from exc
 
 
+def _environment_key(provider: Provider) -> str:
+    names = [provider.environment_name, provider.legacy_environment_name]
+    return next((os.environ.get(name, "").strip() for name in names if name and os.environ.get(name, "").strip()), "")
+
+
 def provider_api_key(provider_key: str) -> str | None:
     """Read the explicitly preferred store, then other local stores and legacy .env."""
     provider = _provider(provider_key)
@@ -154,7 +161,7 @@ def provider_api_key(provider_key: str) -> str | None:
         value = None
     if value:
         return value
-    return local_value or os.environ.get(provider.environment_name, "").strip() or None
+    return local_value or _environment_key(provider) or None
 
 
 def provider_key_source(provider_key: str) -> str:
@@ -170,7 +177,7 @@ def provider_key_source(provider_key: str) -> str:
     if local_keys.get(provider_key):
         return "local permission-restricted file (not encrypted)"
     provider = _provider(provider_key)
-    return ".env" if os.environ.get(provider.environment_name, "").strip() else ""
+    return ".env" if _environment_key(provider) else ""
 
 
 def save_provider_api_key(provider_key: str, secret: str, *, storage: str = "keychain") -> None:

@@ -31,7 +31,8 @@ from pathlib import Path
 from application_autopilot import file_lock
 
 ALLOWED_PREFIXES = (
-    "applypath ",
+    "hirondesk ",
+    "applypath ",  # name before the rename to Hirondesk
     "application-autopilot ",
     "pip install ",
     "python -m pip install ",
@@ -57,7 +58,7 @@ def command_lines(command: str) -> list[str]:
         raise CommandError("There is no command to run.")
     for line in useful:
         if not line.startswith(ALLOWED_PREFIXES):
-            raise CommandError(f"Only ApplyPath's own commands can be run from the dashboard: {line[:60]}")
+            raise CommandError(f"Only Hirondesk's own commands can be run from the dashboard: {line[:60]}")
         if any(token in line for token in ("`", "$(", ";", "&&", "||", "|", ">", "<")):
             raise CommandError("Commands with shell operators cannot be run from the dashboard.")
         shlex.split(line)  # raises ValueError for unbalanced quotes
@@ -77,7 +78,7 @@ def _private_dir(data_dir: Path, name: str) -> Path:
     return folder
 
 
-def run_in_terminal(command: str, *, project_root: Path, data_dir: Path, title: str = "ApplyPath") -> Path:
+def run_in_terminal(command: str, *, project_root: Path, data_dir: Path, title: str = "Hirondesk") -> Path:
     """Open macOS Terminal and run the command there (visible and interactive)."""
     lines = command_lines(command)
     if sys.platform != "darwin" or shutil.which("open") is None:

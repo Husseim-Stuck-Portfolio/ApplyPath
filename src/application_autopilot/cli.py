@@ -34,7 +34,7 @@ from application_autopilot.sources import (
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="applypath",
+        prog="hirondesk",
         description="Collect roles, prepare applications in a visible browser, and record verified submissions.",
     )
     parser.add_argument("--data-dir", type=Path, help="Local data folder (default: .application-autopilot in the current directory).")
@@ -126,10 +126,10 @@ def _parser() -> argparse.ArgumentParser:
     mark.add_argument("--notes", default="", help="Notes to keep with the application (optional)")
     mark.add_argument("--date", default="", help="Date applied, YYYY-MM-DD (default: today)")
     mark.add_argument("--answers-sent", action="store_true", help="You entered the answers saved in Reactive Resume for this role")
-    autofill = apply_commands.add_parser("autofill", help="Fill the form open in the ApplyPath Chrome (front tab) for this role; never submits")
+    autofill = apply_commands.add_parser("autofill", help="Fill the form open in the Hirondesk Chrome (front tab) for this role; never submits")
     autofill.add_argument("job_id", type=int)
     autofill.add_argument("--json", action="store_true", help="Print the result as JSON")
-    ai_check = apply_commands.add_parser("ai-check", help="AI check & complete the form open in the ApplyPath Chrome using your selected provider (never submits)")
+    ai_check = apply_commands.add_parser("ai-check", help="AI check & complete the form open in the Hirondesk Chrome using your selected provider (never submits)")
     ai_check.add_argument("job_id", type=int)
     ai_check.add_argument("--json", action="store_true")
     next_page = apply_commands.add_parser("next", help="Form helper: press the one Next/Continue/Weiter button on the open form, then fill the new page")
@@ -140,7 +140,7 @@ def _parser() -> argparse.ArgumentParser:
     submit.add_argument("--confirm", default="", help="Type SUBMIT JOB_ID to confirm you reviewed the form")
     submit.add_argument("--answers-sent", action="store_true", help="You entered the answers saved in Reactive Resume for this role")
     submit.add_argument("--json", action="store_true")
-    learn = apply_commands.add_parser("learn", help="Save what you typed on the open page for questions ApplyPath did not know")
+    learn = apply_commands.add_parser("learn", help="Save what you typed on the open page for questions Hirondesk did not know")
     learn.add_argument("job_id", type=int)
     learn.add_argument("--approve", action="store_true", help="Approve these answers for exact-match reuse right away")
     learn.add_argument("--json", action="store_true")
@@ -181,7 +181,7 @@ def _parser() -> argparse.ArgumentParser:
     interview_import = interview_commands.add_parser("import", help="Import a list of interview questions (numbered headings set the category); duplicates are merged")
     interview_import.add_argument("file", type=Path)
     interview_import.add_argument("--source", default="Asked in a past interview")
-    interview_import.add_argument("--with-common", action="store_true", help="Also add ApplyPath's common questions (deduplicated)")
+    interview_import.add_argument("--with-common", action="store_true", help="Also add Hirondesk's common questions (deduplicated)")
     interview_commands.add_parser("list", help="List the questions in your bank by category")
 
     claude = commands.add_parser("claude", help="Claude usage information")
@@ -319,7 +319,7 @@ def _claude_usage(args: argparse.Namespace) -> int:
 
     summary = usage_summary(directory=database_path(args.data_dir).parent)
     today, session = summary["today"], summary["session"]
-    print(f"Today: {today['tokens']:,} tokens · {today['requests']} request(s) · {today['autopilot_calls']} by ApplyPath")
+    print(f"Today: {today['tokens']:,} tokens · {today['requests']} request(s) · {today['autopilot_calls']} by Hirondesk")
     if session.get("resets_at"):
         reset = datetime.fromtimestamp(session["resets_at"]).strftime("%H:%M")
         percent = session.get("used_percentage")

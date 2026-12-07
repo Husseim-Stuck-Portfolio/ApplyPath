@@ -1,4 +1,4 @@
--- ApplyPath community questions: run once in Supabase → SQL Editor → New query → Run.
+-- Hirondesk community questions: run once in Supabase → SQL Editor → New query → Run.
 -- Users never sign in. The app uses the project's publishable (public) key, which can
 -- only ADD a question (always as "pending") and READ questions you approved.
 -- It can never change, delete or read pending ones. Only you (the dashboard) can.

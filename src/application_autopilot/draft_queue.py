@@ -593,7 +593,7 @@ def document_state(job_id: int, directory=None, queue: dict | None = None) -> di
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Process the ApplyPath Claude draft queue one job at a time.")
+    parser = argparse.ArgumentParser(description="Process the Hirondesk Claude draft queue one job at a time.")
     parser.add_argument("--data-dir", default="")
     parser.add_argument("--max-items", type=int, default=None)
     args = parser.parse_args(argv)

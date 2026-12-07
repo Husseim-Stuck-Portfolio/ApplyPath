@@ -118,7 +118,7 @@ def _funnel_html(rows: list[tuple[str, int]]) -> str:
     return "".join(items)
 
 
-def build_html_report(jobs: list[dict], *, channels: dict[int, str] | None = None, followups: list[dict] | None = None, status_labels: dict[str, str] | None = None, title: str = "ApplyPath report") -> str:
+def build_html_report(jobs: list[dict], *, channels: dict[int, str] | None = None, followups: list[dict] | None = None, status_labels: dict[str, str] | None = None, title: str = "Hirondesk report") -> str:
     channels = channels or {}
     followups = followups or []
     status_labels = status_labels or {}
@@ -204,7 +204,7 @@ a{{color:var(--accent2)}}section{{margin-top:18px}}footer{{color:var(--muted);fo
 <div class="filters"><input id="q" placeholder="Search role, company, location" size="34"><select id="status"><option value="">All statuses</option>{status_options}</select><span id="count" class="muted small"></span></div>
 <table id="jobs"><thead><tr><th data-k="title">Role</th><th data-k="company">Company</th><th data-k="location">Location</th><th data-k="status">Status</th><th data-k="applied">Applied</th><th data-k="seen">First seen</th><th data-k="channel">Channel</th></tr></thead><tbody></tbody></table>
 </section>
-<footer>Created by ApplyPath from the local SQLite inventory. Contact details, answers and documents are not included.</footer>
+<footer>Created by Hirondesk from the local SQLite inventory. Contact details, answers and documents are not included.</footer>
 </main>
 <script>
 const rows={payload};let sortKey="seen",dir=-1;

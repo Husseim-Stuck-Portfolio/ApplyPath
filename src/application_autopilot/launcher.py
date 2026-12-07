@@ -1,4 +1,4 @@
-"""Is ApplyPath already running? Lets a second launch reopen the page instead of starting a second copy.
+"""Is Hirondesk already running? Lets a second launch reopen the page instead of starting a second copy.
 
 Each launch used to start another dashboard (on the next free port) and open another browser tab. Old
 tabs then reconnected with old values. The dashboard records its process and address in the data folder;

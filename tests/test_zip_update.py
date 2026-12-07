@@ -20,7 +20,7 @@ WINDOWS = sys.platform == "win32"
 
 
 def release_files(version: str, *, install_fails: bool = False) -> dict[str, tuple[str, int]]:
-    """A tiny ApplyPath release: {path: (text, unix mode)}."""
+    """A tiny Hirondesk release: {path: (text, unix mode)}."""
     files = {
         "pyproject.toml": (f'version = "{version}"\n', 0o644),
         "VERSION.txt": (version, 0o644),
@@ -39,9 +39,9 @@ def release_files(version: str, *, install_fails: bool = False) -> dict[str, tup
 
 def write_zip(path: Path, version: str, files: dict[str, tuple[str, int]]) -> Path:
     with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr(zipfile.ZipInfo(f"ApplyPath-{version}/"), "")
+        archive.writestr(zipfile.ZipInfo(f"Hirondesk-{version}/"), "")
         for name, (text, mode) in files.items():
-            info = zipfile.ZipInfo(f"ApplyPath-{version}/{name}")
+            info = zipfile.ZipInfo(f"Hirondesk-{version}/{name}")
             info.external_attr = (0o100000 | mode) << 16
             archive.writestr(info, text)
     return path
@@ -51,7 +51,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
-        self.archives, self.root = base / "archives", base / "ApplyPath-0.1.0"
+        self.archives, self.root = base / "archives", base / "Hirondesk-0.1.0"
         self.archives.mkdir()
         old = release_files("0.1.0")
         self.old_zip = write_zip(self.archives / "v0.1.0.zip", "0.1.0", old)
@@ -64,7 +64,7 @@ class Base(unittest.TestCase):
         self.data.mkdir()
         (self.data / "answers.json").write_text("my private answers")
         (self.root / ".env").write_text("MY_KEY=secret")
-        (self.root / "ApplyPath.command").write_text("launcher")
+        (self.root / "Hirondesk.command").write_text("launcher")
         (self.root / "my notes.txt").write_text("a file the user added")
 
     def tearDown(self):
@@ -76,7 +76,7 @@ class Base(unittest.TestCase):
     def assert_user_files_untouched(self):
         self.assertEqual((self.data / "answers.json").read_text(), "my private answers")
         self.assertEqual((self.root / ".env").read_text(), "MY_KEY=secret")
-        self.assertEqual((self.root / "ApplyPath.command").read_text(), "launcher")
+        self.assertEqual((self.root / "Hirondesk.command").read_text(), "launcher")
         self.assertEqual((self.root / "my notes.txt").read_text(), "a file the user added")
 
 
@@ -131,7 +131,7 @@ class ApplyRestoreTests(Base):
     def test_unsafe_or_foreign_archives_are_refused(self):
         bad = self.archives / "bad.zip"
         with zipfile.ZipFile(bad, "w") as archive:
-            archive.writestr("ApplyPath-x/../../evil.txt", "x")
+            archive.writestr("Hirondesk-x/../../evil.txt", "x")
         with self.assertRaises(zip_update.UpdateFailed):
             zip_update.read_archive(bad)
         other = self.archives / "other.zip"
@@ -164,7 +164,7 @@ class EndToEndTests(Base):
             script = self_update.write_script(self.data, self.root, "v0.2.0", dashboard.pid, installed="v0.1.0")
             command = (["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)] if WINDOWS
                        else ["bash", str(script)])
-            environment = {**os.environ, "APPLYPATH_UPDATE_NO_PAUSE": "1", "APPLYPATH_UPDATE_DELAY": "0",
+            environment = {**os.environ, "HIRONDESK_UPDATE_NO_PAUSE": "1", "HIRONDESK_UPDATE_DELAY": "0",
                            zip_update.LOCAL_ARCHIVES_VARIABLE: str(self.archives)}
             finished = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                       timeout=120, env=environment, stdin=subprocess.DEVNULL)

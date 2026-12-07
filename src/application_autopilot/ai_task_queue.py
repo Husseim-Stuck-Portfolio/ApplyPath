@@ -98,7 +98,7 @@ def ensure_worker(project_root: str | Path, data_dir=None) -> bool:
         _save(queue, data_dir)
         if not any(item.get("status") == "pending" for item in queue["items"]):
             return False
-        _WORKER = threading.Thread(target=_run, args=(Path(project_root), data_dir), name="applypath-ai-queue", daemon=True)
+        _WORKER = threading.Thread(target=_run, args=(Path(project_root), data_dir), name="hirondesk-ai-queue", daemon=True)
         _WORKER.start()
         return True
 

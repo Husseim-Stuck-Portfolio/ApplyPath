@@ -5,7 +5,7 @@ modules that imported `fcntl` could not even be loaded, so the draft queue, appl
 and tracker sync crashed there. These helpers use `fcntl` on macOS/Linux and `msvcrt` on Windows.
 
 `os.kill(pid, 0)` is the usual "is this process still running?" check on macOS/Linux, but on
-Windows signal 0 is CTRL_C_EVENT: it sends Ctrl+C to the whole console, which stops ApplyPath
+Windows signal 0 is CTRL_C_EVENT: it sends Ctrl+C to the whole console, which stops Hirondesk
 itself (and the test run) with KeyboardInterrupt. Use `process_alive` instead.
 """
 

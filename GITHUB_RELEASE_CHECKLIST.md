@@ -1,9 +1,9 @@
 # GitHub release checklist
 
-Before publishing ApplyPath code to a public GitHub repository:
+Before publishing Hirondesk code to a public GitHub repository:
 
 1. Review the destination, remote URL, and complete existing Git history. If the repository already exists, preserve its `.git` directory and inspect existing commit authorship before adding project files. Do not copy another repository's Git history.
-2. Copy only the ApplyPath project files. Exclude virtual environments, browser downloads, private runtime data, credentials, personal files, and caches. Review the public file list and run:
+2. Copy only the Hirondesk project files. Exclude virtual environments, browser downloads, private runtime data, credentials, personal files, and caches. Review the public file list and run:
 
    ```sh
    python tools/privacy_guard.py

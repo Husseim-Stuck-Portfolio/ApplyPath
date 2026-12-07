@@ -263,7 +263,7 @@ def run_doctor(job_id: int | None = None, data_dir=None, skip_network: bool = Fa
 
     directory = database_path(data_dir).parent
     report = Report()
-    print("ApplyPath doctor — secrets are never printed.")
+    print("Hirondesk doctor — secrets are never printed.")
     check_python(report)
     check_browser(report)
     check_env(report)

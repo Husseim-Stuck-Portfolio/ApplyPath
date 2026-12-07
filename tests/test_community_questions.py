@@ -37,8 +37,8 @@ class CommunityQuestionTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.env = mock.patch.dict(os.environ, {
             "APPLICATION_AUTOPILOT_DATA_DIR": self.directory.name,
-            "APPLYPATH_COMMUNITY_URL": "https://project.supabase.example",
-            "APPLYPATH_COMMUNITY_KEY": "sb_publishable_test",
+            "HIRONDESK_COMMUNITY_URL": "https://project.supabase.example",
+            "HIRONDESK_COMMUNITY_KEY": "sb_publishable_test",
         })
         self.env.start()
 
@@ -70,7 +70,7 @@ class CommunityQuestionTests(unittest.TestCase):
         self.assertIn("taking a break", str(caught.exception))
 
     def test_not_configured_is_reported_and_sends_nothing(self):
-        with mock.patch.dict(os.environ, {"APPLYPATH_COMMUNITY_URL": "", "APPLYPATH_COMMUNITY_KEY": ""}), \
+        with mock.patch.dict(os.environ, {"HIRONDESK_COMMUNITY_URL": "", "HIRONDESK_COMMUNITY_KEY": ""}), \
                 mock.patch.object(community, "CONFIG_FILE", Path(self.directory.name) / "missing.json"), \
                 mock.patch.object(community, "urlopen", side_effect=AssertionError("no request")):
             self.assertFalse(community.is_configured())

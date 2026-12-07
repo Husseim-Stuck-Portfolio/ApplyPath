@@ -95,7 +95,7 @@ def open_claude_brief_terminal(workspace: str | Path, data_dir: str | Path) -> P
     try:
         job_workspace.relative_to(root)
     except ValueError as exc:
-        raise RuntimeError("Claude Code can only be opened from an isolated ApplyPath job workspace.") from exc
+        raise RuntimeError("Claude Code can only be opened from an isolated Hirondesk job workspace.") from exc
     if not (job_workspace / "application_brief.md").is_file():
         raise RuntimeError("This job workspace has no application brief. Create a fresh brief and try again.")
     prompt = (

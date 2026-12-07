@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://applypath.org/schemas/public-questions-v1.json",
-  "title": "ApplyPath public question seed",
+  "title": "Hirondesk public question seed",
   "type": "object",
   "required": ["schema_version", "questions"],
   "additionalProperties": false,
