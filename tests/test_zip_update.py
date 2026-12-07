@@ -25,9 +25,9 @@ def release_files(version: str, *, install_fails: bool = False) -> dict[str, tup
         "pyproject.toml": (f'version = "{version}"\n', 0o644),
         "VERSION.txt": (version, 0o644),
         "install.sh": (f'#!/bin/bash\necho "install $1" >> log.txt\nexit {1 if install_fails else 0}\n', 0o755),
-        "run.sh": ('#!/bin/bash\necho "started $(cat VERSION.txt)" >> log.txt\n', 0o755),
+        "run.sh": ('#!/bin/bash\necho "started $(cat VERSION.txt) no-browser=${HIRONDESK_NO_BROWSER:-} port=${HIRONDESK_PORT:-}" >> log.txt\n', 0o755),
         "install.ps1": ('param([switch]$Update)\nAdd-Content log.txt "install -Update"\n' + ('throw "install failed"\n' if install_fails else ""), 0o644),
-        "run.ps1": ('Add-Content log.txt ("started " + (Get-Content VERSION.txt -Raw).Trim())\n', 0o644),
+        "run.ps1": ('Add-Content log.txt ("started " + (Get-Content VERSION.txt -Raw).Trim() + " no-browser=" + $env:HIRONDESK_NO_BROWSER + " port=" + $env:HIRONDESK_PORT)\n', 0o644),
         "src/app/core.py": (f"VERSION = '{version}'\n", 0o644),
     }
     if version == "0.1.0":
@@ -81,11 +81,11 @@ class Base(unittest.TestCase):
 
 
 class ApplyRestoreTests(Base):
-    def apply(self):
+    def apply(self, keep=None):
         self.publish()
         installed = zip_update.read_archive(self.old_zip)
         new = zip_update.read_archive(self.archives / "v0.2.0.zip")
-        zip_update.apply(self.root, installed, new, self.data / "update-backup")
+        return zip_update.apply(self.root, installed, new, self.data / "update-backup", keep)
 
     def test_update_writes_new_files_removes_old_ones_and_keeps_user_files(self):
         self.apply()
@@ -112,6 +112,18 @@ class ApplyRestoreTests(Base):
         self.assertIn("src/app/core.py", str(caught.exception))
         self.assertEqual((self.root / "VERSION.txt").read_text(), "0.1.0")
         self.assertFalse((self.data / "update-backup" / "changes.json").exists())
+
+    def test_files_changed_by_hand_are_kept_aside_then_replaced(self):
+        (self.root / "src/app/core.py").write_text("edited by hand")
+        (self.root / "src/app/old_only.py").write_text("also edited")
+        keep = self.data / "changed-by-hand" / "now"
+        self.assertEqual(self.apply(keep), ["src/app/core.py", "src/app/old_only.py"])
+        self.assertEqual((keep / "src/app/core.py").read_text(), "edited by hand")
+        self.assertEqual((keep / "src/app/old_only.py").read_text(), "also edited")
+        self.assertEqual((self.root / "src/app/core.py").read_text(), "VERSION = '0.2.0'\n")
+        self.assertFalse((self.root / "src/app/old_only.py").exists())
+        zip_update.restore(self.root, self.data / "update-backup")  # a failed install afterwards
+        self.assertEqual((self.root / "src/app/core.py").read_text(), "edited by hand")
 
     def test_line_ending_changes_alone_do_not_count_as_edits(self):
         path = self.root / "src/app/core.py"
@@ -161,7 +173,7 @@ class EndToEndTests(Base):
         dashboard = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
         threading.Thread(target=dashboard.wait, daemon=True).start()
         try:
-            script = self_update.write_script(self.data, self.root, "v0.2.0", dashboard.pid, installed="v0.1.0")
+            script = self_update.write_script(self.data, self.root, "v0.2.0", dashboard.pid, installed="v0.1.0", port=8765)
             command = (["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)] if WINDOWS
                        else ["bash", str(script)])
             environment = {**os.environ, "HIRONDESK_UPDATE_NO_PAUSE": "1", "HIRONDESK_UPDATE_DELAY": "0",
@@ -184,7 +196,7 @@ class EndToEndTests(Base):
         self.assertEqual(finished.returncode, 0, finished.stdout + finished.stderr)
         self.assertEqual((self.root / "VERSION.txt").read_text(), "0.2.0")
         self.assertIn("install", self.log())
-        self.assertIn("started 0.2.0", self.log())
+        self.assertIn("started 0.2.0 no-browser=1 port=8765", self.log())
         self.assertFalse((self.data / "update-backup").exists())
         self.assert_user_files_untouched()
 
@@ -199,13 +211,16 @@ class EndToEndTests(Base):
         self.assertNotIn("started", self.log())
         self.assert_user_files_untouched()
 
-    def test_files_changed_by_hand_block_the_update(self):
+    def test_files_changed_by_hand_are_kept_and_the_update_goes_on(self):
         self.publish()
         (self.root / "src/app/core.py").write_text("edited by hand")
         finished = self.run_update()
-        self.assertNotEqual(finished.returncode, 0)
+        self.assertEqual(finished.returncode, 0, finished.stdout + finished.stderr)
         self.assertIn("changed by hand", finished.stdout)
-        self.assertEqual((self.root / "VERSION.txt").read_text(), "0.1.0")
+        self.assertEqual((self.root / "VERSION.txt").read_text(), "0.2.0")
+        kept = list((self.data / "changed-by-hand").rglob("core.py"))
+        self.assertEqual([path.read_text() for path in kept], ["edited by hand"])
+        self.assert_user_files_untouched()
 
     def test_missing_release_leaves_everything_as_it_was(self):
         finished = self.run_update()  # v0.2.0 was never published

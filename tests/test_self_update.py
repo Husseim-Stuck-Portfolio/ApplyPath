@@ -54,6 +54,37 @@ class ScriptTextTests(unittest.TestCase):
             with self.assertRaises(self_update.UpdateError):
                 self_update.open_in_terminal(Path("/tmp/update.sh"), platform="linux")
 
+    def test_powershell_scripts_have_no_drive_style_variables(self):
+        # "$Tag: text" makes PowerShell read a drive-qualified variable and refuse the whole script.
+        import re
+
+        scripts = [self_update.powershell_script(PureWindowsPath("C:/x"), "v0.2.0", 42),
+                   self_update.powershell_zip_script(PureWindowsPath("C:/x"), "v0.2.0", "v0.1.0", 42, PureWindowsPath("C:/x/data"))]
+        for script in scripts:
+            self.assertEqual(re.findall(r"\$(?!env:)[A-Za-z_]\w*:", script), [])
+
+    def test_relaunch_reuses_the_open_page(self):
+        bash = self_update.bash_script(PurePosixPath("/tmp/x"), "v0.2.0", 42, port=8502)
+        self.assertIn("HIRONDESK_NO_BROWSER=1 HIRONDESK_PORT=8502 exec ./run.sh", bash)
+        powershell = self_update.powershell_script(PureWindowsPath("C:/x"), "v0.2.0", 42, port=8502)
+        self.assertIn("$env:HIRONDESK_NO_BROWSER = '1'\n$env:HIRONDESK_PORT = '8502'\n& .\\run.ps1", powershell)
+        self.assertIn("HIRONDESK_NO_BROWSER=1 exec ./run.sh", self_update.bash_script(PurePosixPath("/tmp/x"), "v0.2.0", 42))
+
+    def test_launchers_honour_the_relaunch_settings(self):
+        root = Path(__file__).resolve().parents[1]
+        for name in ("run.sh", "run.ps1"):
+            text = (root / name).read_text(encoding="utf-8")
+            self.assertIn("HIRONDESK_NO_BROWSER", text)
+            self.assertIn("--server.headless=true", text)
+            self.assertIn("HIRONDESK_PORT", text)
+
+    def test_overlay_names_the_version_and_cannot_break_out_of_its_script(self):
+        page = self_update.overlay_html("v0.2.1")
+        self.assertIn("Updating Hirondesk to v0.2.1", page)
+        self.assertIn("/_stcore/health", page)
+        self.assertEqual(page.count("</script>"), 1)
+        self.assertTrue(page.rstrip().endswith("</script>"))
+
     def test_manual_steps(self):
         self.assertIn("git checkout v0.2.0", self_update.manual_steps("v0.2.0", platform="darwin"))
         self.assertIn(".\\install.ps1 -Update", self_update.manual_steps("v0.2.0", platform="win32"))
@@ -111,9 +142,9 @@ class EndToEndTests(unittest.TestCase):
         (work / "VERSION.txt").write_text(tag)
         code = 1 if install_fails else 0
         (work / "install.sh").write_text(f'#!/bin/bash\necho "install $1" >> log.txt\nexit {code}\n')
-        (work / "run.sh").write_text('#!/bin/bash\necho "started $(cat VERSION.txt)" >> log.txt\n')
+        (work / "run.sh").write_text('#!/bin/bash\necho "started $(cat VERSION.txt) no-browser=${HIRONDESK_NO_BROWSER:-} port=${HIRONDESK_PORT:-}" >> log.txt\n')
         (work / "install.ps1").write_text('param([switch]$Update)\nAdd-Content log.txt "install -Update"\n' + ('throw "install failed"\n' if install_fails else ""))
-        (work / "run.ps1").write_text('Add-Content log.txt ("started " + (Get-Content VERSION.txt -Raw).Trim())\n')
+        (work / "run.ps1").write_text('Add-Content log.txt ("started " + (Get-Content VERSION.txt -Raw).Trim() + " no-browser=" + $env:HIRONDESK_NO_BROWSER + " port=" + $env:HIRONDESK_PORT)\n')
         for name in ("install.sh", "run.sh"):
             (work / name).chmod(0o755)
         self.git(work, "add", ".")
@@ -129,7 +160,7 @@ class EndToEndTests(unittest.TestCase):
         dashboard = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
         threading.Thread(target=dashboard.wait, daemon=True).start()  # reap it as soon as it stops
         try:
-            script = self_update.write_script(self.data, self.clone, tag, dashboard.pid)
+            script = self_update.write_script(self.data, self.clone, tag, dashboard.pid, port=8765)
             command = (["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)] if self.WINDOWS
                        else ["bash", str(script)])
             environment = {**os.environ, "HIRONDESK_UPDATE_NO_PAUSE": "1", "HIRONDESK_UPDATE_DELAY": "0"}
@@ -154,8 +185,9 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(finished.returncode, 0, finished.stdout + finished.stderr)
         self.assertEqual(self.version(), "v0.2.0")
         self.assertIn("install", self.log())
-        self.assertIn("started v0.2.0", self.log())
+        self.assertIn("started v0.2.0 no-browser=1 port=8765", self.log())  # no new tab, same port
         self.assertEqual((self.data / "answers.json").read_text(), "my private answers")
+        self.assertFalse((self.data / self_update.KEPT_FOLDER).exists())
 
     def test_failed_install_goes_back_to_the_previous_version(self):
         self.publish("v0.2.0", install_fails=True)
@@ -166,12 +198,29 @@ class EndToEndTests(unittest.TestCase):
         self.assertNotIn("started", self.log())
         self.assertEqual((self.data / "answers.json").read_text(), "my private answers")
 
-    def test_files_changed_by_hand_block_the_update(self):
+    def kept_copies(self):
+        """{path: text} of the copies in changed-by-hand/<time>/ (one update, so one <time> folder)."""
+        folders = list((self.data / self_update.KEPT_FOLDER).iterdir())
+        self.assertEqual(len(folders), 1)
+        return {path.relative_to(folders[0]).as_posix(): path.read_text() for path in folders[0].rglob("*") if path.is_file()}
+
+    def test_files_changed_by_hand_are_kept_aside_then_replaced(self):
         self.publish("v0.2.0")
         (self.clone / "VERSION.txt").write_text("edited by hand")
         finished = self.run_update("v0.2.0")
-        self.assertNotEqual(finished.returncode, 0)
+        self.assertEqual(finished.returncode, 0, finished.stdout + finished.stderr)
         self.assertIn("changed by hand", finished.stdout)
+        self.assertEqual(self.version(), "v0.2.0")
+        self.assertEqual(self.kept_copies(), {"VERSION.txt": "edited by hand"})
+        stashes = subprocess.run([*GIT, "stash", "list"], cwd=self.clone, capture_output=True, text=True).stdout
+        self.assertEqual(stashes.strip(), "")  # the copy is kept; Git's own note of it is cleaned up
+
+    def test_a_failed_update_puts_changes_made_by_hand_back(self):
+        self.publish("v0.2.0", install_fails=True)
+        (self.clone / "VERSION.txt").write_text("edited by hand")
+        finished = self.run_update("v0.2.0")
+        self.assertNotEqual(finished.returncode, 0)
+        self.assertIn("back in place", finished.stdout)
         self.assertEqual(self.version(), "edited by hand")
 
     def test_unknown_tag_leaves_everything_as_it_was(self):

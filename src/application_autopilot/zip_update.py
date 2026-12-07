@@ -6,8 +6,8 @@ so replacing the code does not touch the script that is doing it. Standard libra
 How it knows what to change without Git: it downloads the ZIP of the installed release *and* of the new one.
 - The installed release's ZIP tells which files belong to the code. Anything else in the folder (data,
   .venv, the browser, the launcher, .env, the user's own files) is left alone.
-- A code file whose content differs from the installed release was changed by hand: the update stops
-  instead of overwriting it.
+- A code file whose content differs from the installed release was changed by hand: it is copied to the
+  `--keep` folder (in the data folder) before the new release replaces it, so the user's version is not lost.
 - Files of the new release are written; code files the new release no longer has are removed.
 Every file it overwrites or removes is first copied to a backup folder, so `restore` puts the previous
 version back exactly (used when the installer fails afterwards).
@@ -86,15 +86,24 @@ def changed_by_hand(root: Path, installed: dict[str, tuple[bytes, int]]) -> list
     return sorted(changed)
 
 
-def apply(root: Path, installed: dict[str, tuple[bytes, int]], new: dict[str, tuple[bytes, int]], backup: Path) -> None:
-    """Switch the code from `installed` to `new`, saving what it replaces in `backup`."""
+def apply(root: Path, installed: dict[str, tuple[bytes, int]], new: dict[str, tuple[bytes, int]], backup: Path,
+          keep: Path | None = None) -> list[str]:
+    """Switch the code from `installed` to `new`, saving what it replaces in `backup`.
+
+    Files changed by hand are copied to `keep` first and then replaced; they are returned. Without `keep`,
+    such files stop the update before anything changes.
+    """
     root, backup = Path(root), Path(backup)
     if backup.exists():
         shutil.rmtree(backup)  # a backup left by an earlier update must never be restored for this one
     edited = changed_by_hand(root, installed)
-    if edited:
+    if edited and keep is None:
         shown = ", ".join(edited[:5]) + (" and more" if len(edited) > 5 else "")
         raise UpdateFailed(f"files in the Hirondesk folder were changed by hand ({shown}). Keep or undo those changes first.")
+    for name in edited:
+        destination = Path(keep) / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / name, destination)
     to_remove = [name for name in installed if name not in new and (root / name).exists()]
     to_write = [name for name, (content, _mode) in new.items() if not ((root / name).is_file() and (root / name).read_bytes() == content)]
     saved, added = [], []
@@ -119,6 +128,7 @@ def apply(root: Path, installed: dict[str, tuple[bytes, int]], new: dict[str, tu
     for name in to_remove:
         (root / name).unlink()
         _remove_empty_parents(root, root / name)
+    return edited
 
 
 def restore(root: Path, backup: Path) -> None:
@@ -152,6 +162,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--installed", required=True)
     run.add_argument("--target", required=True)
     run.add_argument("--backup", required=True)
+    run.add_argument("--keep", help="folder for copies of files changed by hand (without it, they stop the update)")
     back = sub.add_parser("restore")
     back.add_argument("--root", required=True)
     back.add_argument("--backup", required=True)
@@ -164,7 +175,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Downloading {args.installed} and {args.target}...", flush=True)
             installed = read_archive(download(args.repository, args.installed, Path(folder)))
             new = read_archive(download(args.repository, args.target, Path(folder)))
-            apply(Path(args.root), installed, new, Path(args.backup))
+            kept = apply(Path(args.root), installed, new, Path(args.backup), Path(args.keep) if args.keep else None)
+        if kept:
+            print("Some Hirondesk files were changed by hand. The new version replaces them; your versions are kept in:", flush=True)
+            print(f"  {args.keep}", flush=True)
+            for name in kept:
+                print(f"  - {name}", flush=True)
         return 0
     except (UpdateFailed, OSError) as exc:
         print(f"UPDATE FAILED: {exc}", flush=True)

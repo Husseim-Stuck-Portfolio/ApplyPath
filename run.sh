@@ -13,4 +13,6 @@ if URL="$(.venv/bin/python -m application_autopilot.launcher)"; then
   exit 0
 fi
 export PLAYWRIGHT_BROWSERS_PATH="$ROOT/.playwright-browsers"
-exec .venv/bin/streamlit run src/application_autopilot/web.py --server.address=127.0.0.1 --browser.gatherUsageStats=false
+# After an update: no new browser tab (the page that started the update reloads itself), same port as before.
+exec .venv/bin/streamlit run src/application_autopilot/web.py --server.address=127.0.0.1 --browser.gatherUsageStats=false \
+  ${HIRONDESK_NO_BROWSER:+--server.headless=true} ${HIRONDESK_PORT:+--server.port=$HIRONDESK_PORT}
