@@ -6,16 +6,14 @@ import json
 import hashlib
 import html as html_lib
 import os
-from application_autopilot.filesystem_security import restrict_file_descriptor
 import platform
 import re
 import shutil
 import signal
-import tempfile
 import threading
 import time
 from io import StringIO
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -25,13 +23,12 @@ import streamlit as st
 from application_autopilot import job_portals, saved_for_later
 from application_autopilot.cli import _platform_search_url
 from application_autopilot.application_profile import PROFILE_FIELDS, load_application_profile, profile_path, save_application_profile
-from application_autopilot.application_insights import attach_posting_url, get_rxresume_application_snapshot, import_label, import_linked_applications, imported_application_ids, imported_posting_urls, recent_rxresume_imports
+from application_autopilot.application_insights import get_rxresume_application_snapshot, import_label, import_linked_applications, imported_application_ids, recent_rxresume_imports
 from application_autopilot.application_answers import APPLICATION_ANSWER_CATEGORIES, CHOICE_TYPES, LEAVE_BLANK, answer_catalog_path, is_leave_blank, load_answer_catalog, matching_answer, normalize_answer_language, normalize_question, parse_question_phrasings, save_answer, save_answer_catalog, save_pending_question, save_translation_draft, save_translation_drafts, seed_default_questions, synchronize_translation_companions
 from application_autopilot.application_preparation import build_application_brief, latest_unanswered_questions_file, load_unanswered_questions, save_prepared_pdf
 from application_autopilot.ai_job_extraction import JobExtractionError, extract_public_job_posting_with_ai
-from application_autopilot.ai_provider import claude_subscription_status, is_local_ai_endpoint, load_ai_settings, provider_label, provider_status, save_ai_settings, selected_ai_provider
-from application_autopilot.agent_access import claude_code_path, open_claude_brief_terminal, open_claude_login_terminal
-from application_autopilot.connections import CredentialStoreError, forget_provider_api_key, provider_key_source, provider_api_key, save_provider_api_key, secure_store_status
+from application_autopilot.ai_provider import provider_label, provider_status, selected_ai_provider
+from application_autopilot.agent_access import claude_code_path, open_claude_brief_terminal
 from application_autopilot.candidate_skills import load_skill_overrides, save_skill_overrides
 from application_autopilot.candidate_profile_edits import apply_candidate_profile_edits, load_candidate_profile_edits, save_candidate_profile_edits
 from application_autopilot.profile_import import import_resume_json
@@ -94,8 +91,11 @@ from application_autopilot.rxresume_applications import (
     RxResumeApplicationsClient,
     sync_saved_jobs_to_rxresume,
 )
+from application_autopilot.web_common import PROJECT_ROOT, _application_is_rejected, _load_local_settings, _page_hero, _rxresume_status_key, _save_local_settings, _timestamp_date
+from application_autopilot.views.guide import _workflow_guide_tab
+from application_autopilot.views.connections import _connections_tab
+from application_autopilot.views.insights import _application_insights_tab
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SEARCH_CONFIG = json.loads(
     (Path(__file__).parent / "job_search_config.json").read_text(encoding="utf-8")
 )
@@ -249,26 +249,6 @@ def _load_activity(limit: int = 20) -> list[dict]:
         connection.close()
 
 
-def _timestamp_date(value: object) -> date | None:
-    text = str(value or "").strip()
-    if not text:
-        return None
-    try:
-        return datetime.fromisoformat(text.replace("Z", "+00:00")).date()
-    except ValueError:
-        try:
-            return date.fromisoformat(text[:10])
-        except ValueError:
-            return None
-
-
-def _application_has_been_submitted(application: dict) -> bool:
-    status = str(application.get("status") or "").strip().casefold().replace(" ", "_")
-    if application.get("appliedAt"):
-        return True
-    return status not in {"", "saved", "draft", "new", "wishlist", "interested", "closed"}
-
-
 def _application_may_be_a_prior_attempt(application: dict) -> bool:
     status = str(application.get("status") or "").strip().casefold().replace(" ", "_")
     return status not in {"", "saved", "draft", "new", "wishlist", "interested"}
@@ -276,12 +256,6 @@ def _application_may_be_a_prior_attempt(application: dict) -> bool:
 
 def _application_is_active(application: dict) -> bool:
     return _rxresume_status_key(application) in {"screening", "interview", "interviewing", "offer", "offered"}
-
-
-def _application_is_rejected(application: dict) -> bool:
-    status = _rxresume_status_key(application)
-    reason = str(application.get("closedReason") or "").strip().casefold().replace("_", "-")
-    return status == "rejected" or (status == "closed" and reason == "not-selected")
 
 
 def _application_url_key(value: object) -> str:
@@ -427,32 +401,6 @@ def _annotate_discovery_applications(results: list[dict], applications: list[dic
         job.pop("application_match", None)
 
 
-def _settings_path() -> Path:
-    return database_path().parent / "dashboard_settings.json"
-
-
-def _load_local_settings() -> dict:
-    try:
-        value = json.loads(_settings_path().read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        value = {}
-    if not isinstance(value, dict):
-        value = {}
-    value["custom_keywords"] = [str(item).strip() for item in value.get("custom_keywords", []) if str(item).strip()] if isinstance(value.get("custom_keywords", []), list) else []
-    value["disabled_keywords"] = [str(item).strip() for item in value.get("disabled_keywords", []) if str(item).strip()] if isinstance(value.get("disabled_keywords", []), list) else []
-    value["company_boards"] = [item for item in value.get("company_boards", []) if isinstance(item, dict)] if isinstance(value.get("company_boards", []), list) else []
-    value["feed_sources"] = [item for item in value.get("feed_sources", []) if isinstance(item, dict)] if isinstance(value.get("feed_sources", []), list) else []
-    value["selected_role_families"] = [str(item) for item in value.get("selected_role_families", []) if str(item).strip()] if isinstance(value.get("selected_role_families", []), list) else []
-    for key in ("selected_search_phrases", "selected_search_skills", "selected_search_sources", "selected_search_places"):
-        if key in value and not isinstance(value[key], list):
-            value[key] = []
-        if isinstance(value.get(key), list):
-            value[key] = [str(item).strip() for item in value[key] if str(item).strip()]
-    if not isinstance(value.get("place_radii_km", {}), dict):
-        value["place_radii_km"] = {}
-    return value
-
-
 def _save_setting_changes(**changes) -> None:
     """Save only these keys, on top of the latest file.
 
@@ -467,29 +415,6 @@ def _save_setting_changes(**changes) -> None:
 
 def _preferred_ai_provider() -> str:
     return selected_ai_provider()
-
-
-def _save_local_settings(settings: dict) -> None:
-    path = _settings_path()
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    try:
-        path.parent.chmod(0o700)
-    except OSError:
-        pass
-    descriptor, temporary_name = tempfile.mkstemp(prefix=".dashboard-settings-", dir=path.parent)
-    try:
-        restrict_file_descriptor(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            stream.write(json.dumps(settings, ensure_ascii=False, indent=2) + "\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary_name, path)
-        path.chmod(0o600)
-    finally:
-        try:
-            os.unlink(temporary_name)
-        except FileNotFoundError:
-            pass
 
 
 def _skill_learning_path() -> Path:
@@ -568,15 +493,6 @@ def _log_event(action: str, **fields) -> None:
 
 def _apply_theme() -> None:
     ui.apply_theme()
-
-
-def _page_hero(kicker: str, title: str, description: str) -> None:
-    st.markdown(
-        '<div class="autopilot-hero"><div class="autopilot-kicker">'
-        f'{html_lib.escape(kicker)}</div><h1>{html_lib.escape(title)}</h1>'
-        f'<p>{html_lib.escape(description)}</p></div>',
-        unsafe_allow_html=True,
-    )
 
 
 def _save_manual_job(company: str, title: str, url: str, location: str, description_text: str = "") -> int:
@@ -829,319 +745,6 @@ def _render_match_overview(jobs: list[dict], evidence: dict) -> None:
         })
     st.dataframe(rows, hide_index=True, width="stretch")
     st.caption("Phrase matches and curated skill aliases are review clues, not an eligibility decision or fit score.")
-
-
-def _rxresume_status(application: dict) -> str:
-    if _application_is_rejected(application):
-        return "Rejected · Not selected"
-    return str(application.get("status") or "Unknown").strip().replace("_", " ").title()
-
-
-def _rxresume_status_key(application: dict) -> str:
-    return str(application.get("status") or "unknown").strip().casefold().replace(" ", "_")
-
-
-def _application_activity_summary(applications: list[dict]) -> dict:
-    today = date.today()
-    recent_cutoff = today - timedelta(days=29)
-    submitted = [item for item in applications if _application_has_been_submitted(item)]
-    recent = [item for item in submitted if (applied := _timestamp_date(item.get("appliedAt"))) and applied >= recent_cutoff]
-    in_hiring_process = sum(
-        _rxresume_status_key(item) in {"screening", "interview", "interviewing", "offer", "offered"}
-        for item in applications
-    )
-    return {
-        "tracked": len(applications),
-        "submitted": len(submitted),
-        "recent_30_days": len(recent),
-        "in_hiring_process": in_hiring_process,
-        "submitted_without_date": sum(not _timestamp_date(item.get("appliedAt")) for item in submitted),
-    }
-
-
-def _application_monthly_rows(applications: list[dict]) -> list[dict]:
-    today = date.today()
-    current_month = date(today.year, today.month, 1)
-    months = [add_months(current_month, offset) for offset in range(-11, 1)]
-    counts = {month.strftime("%Y-%m"): 0 for month in months}
-    for item in applications:
-        if not _application_has_been_submitted(item):
-            continue
-        applied = _timestamp_date(item.get("appliedAt"))
-        if applied:
-            month_key = applied.strftime("%Y-%m")
-            if month_key in counts:
-                counts[month_key] += 1
-    return [{"Month": month, "Applications": count} for month, count in counts.items()]
-
-
-def _application_insights_tab(rx_snapshot: dict) -> None:
-    _page_hero(
-        "Reactive Resume · application history",
-        "See every tracked application in one place",
-        "Review application stages, recent activity and monthly progress. This page reads your RxResume Applications list and keeps only a private, minimal local snapshot for fast duplicate checks.",
-    )
-    refresh_col, refresh_note = st.columns([1, 3], vertical_alignment="center")
-    if refresh_col.button("Refresh from Reactive Resume", type="primary", key="refresh_rxresume_applications"):
-        with st.spinner("Reading your Reactive Resume Applications list…"):
-            rx_snapshot = get_rxresume_application_snapshot(force_refresh=True)
-    if rx_snapshot.get("error"):
-        if rx_snapshot.get("applications"):
-            st.warning("Showing your last saved snapshot; the newest read failed. " + str(rx_snapshot["error"]))
-        else:
-            st.error("Reactive Resume application history is not available yet. " + str(rx_snapshot["error"]))
-    elif rx_snapshot.get("fetched_at"):
-        st.success(f"Connected · last refreshed {rx_snapshot['fetched_at']}")
-    else:
-        st.info("Connect a Reactive Resume API key in the ignored project .env, then refresh this page.")
-    if rx_snapshot.get("key_scope"):
-        refresh_note.caption("Access used: " + str(rx_snapshot["key_scope"]) + ". This page makes GET requests only.")
-
-    applications = rx_snapshot.get("applications", [])
-    summary = _application_activity_summary(applications)
-    metrics = st.columns(4)
-    metrics[0].metric("Tracked applications", summary["tracked"])
-    metrics[1].metric("Applied or progressed", summary["submitted"])
-    metrics[2].metric("In hiring process", summary["in_hiring_process"])
-    metrics[3].metric("Applied in the last 30 days", summary["recent_30_days"])
-    if summary["submitted_without_date"]:
-        st.caption(f"{summary['submitted_without_date']} submitted application(s) have no application date. They count in the totals but are left out of date-based charts and six-month checks.")
-
-    data_dir = database_path().parent
-    known_import_ids = imported_application_ids(data_dir)
-    imported_urls = imported_posting_urls(data_dir)
-    linked_records = []
-    missing_links = []
-    for item in applications:
-        application_id = str(item.get("id") or "")
-        source_url = str(item.get("sourceUrl") or imported_urls.get(application_id, "")).strip()
-        try:
-            canonicalize_url(source_url)
-            linked_records.append(item)
-        except ValueError:
-            missing_links.append(item)
-    pending_linked = [item for item in linked_records if str(item.get("id") or "") not in known_import_ids]
-    pending_missing = [item for item in missing_links if str(item.get("id") or "") not in known_import_ids]
-    with st.container(border=True):
-        st.markdown("### Import RxResume jobs into the local pipeline")
-        counts = st.columns(4)
-        counts[0].metric("Already in local pipeline", len(known_import_ids))
-        counts[1].metric("Importable from original posting links", len(pending_linked))
-        counts[2].metric("Linkless awaiting import", len(pending_missing))
-        counts[3].metric("Still need a real link", len(missing_links))
-        st.caption("Importing copies tracker titles, companies, locations, dates and stages to your private local pipeline. It does not write to RxResume. Records with no original URL are kept as historical entries; no link is invented, and they cannot be applied to or synced until a real posting link is attached.")
-        if pending_linked and st.button(f"Import {len(pending_linked)} linked posting(s)", type="primary", key="import_rxresume_linked_jobs"):
-            try:
-                result = import_linked_applications(pending_linked, data_dir)
-                st.success(
-                    f"Imported to the local pipeline: {result['created']} new, {result['matched']} matched to a local posting, "
-                    f"{result['already_imported']} already imported. {result['skipped_missing_url']} had no usable URL."
-                )
-                st.rerun()
-            except (OSError, ValueError) as exc:
-                st.error(f"Could not import the selected RxResume records: {exc}")
-        if pending_missing and st.button(
-            f"Import {len(pending_missing)} historical record(s) without a link",
-            key="import_rxresume_history_without_links",
-        ):
-            try:
-                result = import_linked_applications(pending_missing, data_dir, include_missing_urls=True)
-                st.success(
-                    f"Added to the local pipeline: {result['created_without_url']} historical record(s) without links. "
-                    f"{result['already_imported']} were already present."
-                )
-                st.rerun()
-            except (OSError, ValueError) as exc:
-                st.error(f"Could not import the historical tracker records: {exc}")
-        if missing_links:
-            st.markdown(f"### Add original posting links · {len(missing_links)} records")
-            st.caption("Review the imported role and tracker stage, then paste each real employer posting URL in the last column. Fill as many rows as you have links for and save them together. These links are saved locally; RxResume is not changed.")
-            link_query = st.text_input(
-                "Find an unlinked role by company or title",
-                placeholder=f"Search the {len(missing_links)} unlinked records",
-                key="rxresume_missing_url_query",
-            ).casefold().strip()
-            visible_missing = [
-                item for item in missing_links
-                if not link_query or link_query in " ".join(str(item.get(field) or "") for field in ("role", "company", "location")).casefold()
-            ]
-            saved_links = st.session_state.pop("rxresume_posting_links_saved", 0)
-            if saved_links:
-                st.success(f"Saved {saved_links} original posting link(s) to the local pipeline.")
-            saved_errors = st.session_state.pop("rxresume_posting_links_errors", [])
-            if saved_errors:
-                st.warning(f"{len(saved_errors)} link(s) still need attention.")
-                with st.expander("Review link errors"):
-                    for error in saved_errors[:20]:
-                        st.error(error)
-                    if len(saved_errors) > 20:
-                        st.caption(f"{len(saved_errors) - 20} additional error(s) are hidden. Correct the visible rows and save again.")
-            if not visible_missing:
-                st.info("No unlinked records match this search.")
-            else:
-                draft_key = "rxresume_missing_posting_url_drafts"
-                drafts = st.session_state.setdefault(draft_key, {})
-                rows = []
-                for item in visible_missing:
-                    application_id = str(item.get("id") or "")
-                    applied_on = _timestamp_date(item.get("appliedAt"))
-                    rows.append({
-                        "tracker_id": application_id,
-                        "Role": str(item.get("role") or "Role not listed"),
-                        "Company": str(item.get("company") or "Company not listed"),
-                        "Location": str(item.get("location") or ""),
-                        "RxResume stage": _rxresume_status(item),
-                        "Applied": applied_on.isoformat() if applied_on else "Date not recorded",
-                        "Tracker ID": "#" + application_id[-8:] if application_id else "ID unavailable",
-                        "Original posting URL": str(drafts.get(application_id) or ""),
-                    })
-                import pandas as pd
-
-                table_ids = [row["tracker_id"] for row in rows]
-                editor_key = "rxresume_missing_links_" + hashlib.sha1("|".join(table_ids).encode("utf-8")).hexdigest()[:12]
-                frame = pd.DataFrame(rows).set_index("tracker_id")
-                edited = st.data_editor(
-                    frame,
-                    key=editor_key,
-                    hide_index=True,
-                    width="stretch",
-                    num_rows="fixed",
-                    row_height=46,
-                    column_order=["Role", "Company", "Location", "RxResume stage", "Applied", "Tracker ID", "Original posting URL"],
-                    column_config={
-                        "Role": st.column_config.TextColumn("Role", disabled=True, width="large"),
-                        "Company": st.column_config.TextColumn("Company", disabled=True, width="medium"),
-                        "Location": st.column_config.TextColumn("Location", disabled=True, width="medium"),
-                        "RxResume stage": st.column_config.TextColumn("RxResume stage", disabled=True, width="small"),
-                        "Applied": st.column_config.TextColumn("Applied", disabled=True, width="small"),
-                        "Tracker ID": st.column_config.TextColumn("Tracker ID", disabled=True, width="small"),
-                        "Original posting URL": st.column_config.TextColumn(
-                            "Original posting URL · paste here",
-                            width="large",
-                            help="Paste the real employer listing URL. Do not use a search page or invent a link.",
-                        ),
-                    },
-                )
-                pending_urls = []
-                for application_id, row in edited.iterrows():
-                    application_id = str(application_id)
-                    posting_url = str(row.get("Original posting URL") or "").strip()
-                    if posting_url:
-                        drafts[application_id] = posting_url
-                        pending_urls.append((application_id, posting_url))
-                    else:
-                        drafts.pop(application_id, None)
-                if pending_urls and st.button(
-                    f"Save {len(pending_urls)} posting link(s) to the local pipeline",
-                    type="primary",
-                    key=editor_key + "_save",
-                ):
-                    item_by_id = {str(item.get("id") or ""): item for item in visible_missing}
-                    saved = 0
-                    errors = []
-                    for application_id, posting_url in pending_urls:
-                        item = item_by_id.get(application_id, {})
-                        try:
-                            if not application_id:
-                                raise ValueError("This tracker entry has no stable ID, so a link cannot be attached safely.")
-                            canonicalize_url(posting_url)
-                            if application_id in known_import_ids:
-                                attach_posting_url(application_id, posting_url, data_dir)
-                            else:
-                                result = import_linked_applications(
-                                    [item],
-                                    data_dir,
-                                    source_url_overrides={application_id: posting_url},
-                                )
-                                if result["skipped_missing_url"] or not (
-                                    result["created"] or result["matched"] or result["already_imported"]
-                                ):
-                                    raise ValueError("This tracker entry could not be attached to the local pipeline.")
-                            drafts.pop(application_id, None)
-                            saved += 1
-                        except (OSError, ValueError) as exc:
-                            label = f"{item.get('role') or 'Role not listed'} — {item.get('company') or 'Company not listed'}"
-                            errors.append(f"{label}: {exc}")
-                    if saved:
-                        st.session_state["rxresume_posting_links_saved"] = saved
-                        if errors:
-                            st.session_state["rxresume_posting_links_errors"] = errors
-                        st.rerun()
-                    if errors:
-                        st.warning(f"{len(errors)} link(s) could not be attached. Correct the affected row(s) and save again.")
-                        with st.expander("Review link errors"):
-                            for error in errors[:20]:
-                                st.error(error)
-                            if len(errors) > 20:
-                                st.caption(f"{len(errors) - 20} additional error(s) are hidden.")
-                st.caption(f"Showing {len(visible_missing)} of {len(missing_links)} unlinked Reactive Resume records. Links you save are attached to local history only; adding a URL never changes the RxResume entry.")
-
-    if not applications:
-        st.info("No Reactive Resume application records were returned. Saved jobs and submitted applications will appear here after the next refresh.")
-        return
-
-    st.markdown("### Activity over time")
-    chart_col, status_col = st.columns([1.5, 1], gap="large")
-    with chart_col:
-        monthly = _application_monthly_rows(applications)
-        st.bar_chart(
-            {"Month": [item["Month"] for item in monthly], "Applications": [item["Applications"] for item in monthly]},
-            x="Month",
-            y="Applications",
-            height=280,
-        )
-        st.caption("Applications by the date recorded in RxResume, over the last 12 months.")
-    with status_col:
-        by_status: dict[str, int] = {}
-        for application in applications:
-            status = _rxresume_status(application)
-            by_status[status] = by_status.get(status, 0) + 1
-        statuses = sorted(by_status, key=str.casefold)
-        st.bar_chart(
-            {"Stage": statuses, "Applications": [by_status[status] for status in statuses]},
-            x="Stage",
-            y="Applications",
-            height=280,
-        )
-        st.caption("Current stages reported by Reactive Resume.")
-
-    st.markdown("### Application list")
-    filter_col, search_col = st.columns([1, 2])
-    status_options = ["All stages", *sorted({_rxresume_status(item) for item in applications}, key=str.casefold)]
-    selected_status = filter_col.selectbox("Stage", status_options, key="rxresume_application_stage_filter")
-    query = search_col.text_input("Find a company or role", key="rxresume_application_search").strip().casefold()
-    rows = []
-    for application in applications:
-        if selected_status != "All stages" and _rxresume_status(application) != selected_status:
-            continue
-        company = str(application.get("company") or "Company not listed")
-        role = str(application.get("role") or "Role not listed")
-        if query and query not in company.casefold() and query not in role.casefold():
-            continue
-        applied_on = _timestamp_date(application.get("appliedAt"))
-        updated_on = _timestamp_date(application.get("updatedAt"))
-        rows.append({
-            "Role": role,
-            "Company": company,
-            "Location": str(application.get("location") or ""),
-            "Stage": _rxresume_status(application),
-            "Applied": applied_on.isoformat() if applied_on else "Date not recorded",
-            "Last updated": updated_on.isoformat() if updated_on else "",
-            "Local pipeline": "Imported" if str(application.get("id") or "") in known_import_ids else "Not imported",
-            "Posting link status": "Available" if str(application.get("sourceUrl") or imported_urls.get(str(application.get("id") or ""), "")).strip() else "Original link unavailable",
-            "Posting": str(application.get("sourceUrl") or imported_urls.get(str(application.get("id") or ""), "")),
-        })
-    rows.sort(key=lambda row: _timestamp_date(row["Applied"]) or date.min, reverse=True)
-    if rows:
-        st.dataframe(
-            rows,
-            hide_index=True,
-            width="stretch",
-            column_config={"Posting": st.column_config.LinkColumn("Posting", display_text="Open posting")},
-        )
-        st.caption(f"Showing {len(rows)} of {len(applications)} Reactive Resume tracker records. Notes, contacts, salary and documents are not copied into this view.")
-    else:
-        st.info("No applications match these filters.")
 
 
 def _answer_phrasing_cell(entry: dict) -> str:
@@ -2937,171 +2540,6 @@ def _pipeline_tab(jobs: list[dict]) -> None:
                 st.rerun()
             except ValueError as exc:
                 st.error(str(exc))
-
-
-def _connections_tab() -> None:
-    _page_hero(
-        "Choose what connects · AI and optional services",
-        "Connections",
-        "Everything works on this computer without an account. Choose an AI provider only when you want an AI-assisted action.",
-    )
-    flash_message = st.session_state.pop("connections_flash_message", "")
-    if flash_message:
-        st.success(str(flash_message))
-    st.info("Local job tracking, saved answers, and manual document preparation do not require accounts. The built-in CV importer accepts a Reactive Resume JSON export only, so an account may be needed to create that file. Apply now requires a Reactive Resume account, a read-only API key, and a Full access tracking key; Full access permits deletion in Reactive Resume, though Hirondesk does not use it to delete. Without those keys, the built-in Apply now runner is unavailable.")
-    settings = _load_local_settings()
-
-    ai_settings = load_ai_settings()
-    provider_choices = {
-        "AI off · manual workflows only": "manual",
-        "OpenAI-compatible API or local model": "openai_compatible",
-        "Claude Code account": "claude_code",
-    }
-    reverse_provider_choices = {value: key for key, value in provider_choices.items()}
-    current_ai_provider = ai_settings["provider"]
-    current_choice = reverse_provider_choices.get(current_ai_provider, next(iter(provider_choices)))
-    with st.container(border=True):
-        st.markdown("### AI provider")
-        st.caption("If Claude Code is installed on this computer, Hirondesk uses it until you choose something else; otherwise AI starts off. Each AI task starts only when you choose it. Claude Code sends prompts to an AI service for processing; a remote OpenAI-compatible endpoint receives the selected prompt and text. Requests may include candidate facts, answers, or job text, and are not sent to Hirondesk servers.")
-        with st.form("ai_provider_settings_form"):
-            provider_choice = st.selectbox("Use AI", list(provider_choices), index=list(provider_choices).index(current_choice))
-            selected_provider = provider_choices[provider_choice]
-            provider_name = st.text_input(
-                "Provider label",
-                value=ai_settings.get("provider_name", "OpenAI-compatible service"),
-                disabled=selected_provider != "openai_compatible",
-            )
-            base_url = st.text_input(
-                "API base URL",
-                value=ai_settings.get("base_url", "https://api.openai.com/v1"),
-                disabled=selected_provider != "openai_compatible",
-                help="Remote services require HTTPS. HTTP is accepted only for localhost/127.0.0.1/::1, such as a local Ollama or LM Studio server.",
-            )
-            model_name = st.text_input(
-                "Model name",
-                value=ai_settings.get("model", ""),
-                disabled=selected_provider != "openai_compatible",
-                help="Use a model name accepted by the selected endpoint.",
-            )
-            api_key = st.text_input(
-                "API key (leave blank to keep the saved key)",
-                type="password",
-                value="",
-                disabled=selected_provider != "openai_compatible",
-            )
-            vault_available, vault_reason = secure_store_status()
-            storage_choices = {"OS credential vault": "keychain", "Local restricted-permission file (not encrypted)": "local_file"}
-            default_storage = "keychain" if vault_available else "local_file"
-            storage_choice = st.selectbox(
-                "Where to store this API key",
-                list(storage_choices),
-                index=list(storage_choices.values()).index(default_storage),
-                disabled=selected_provider != "openai_compatible",
-            )
-            save_ai = st.form_submit_button("Save AI settings", type="primary")
-        if selected_provider == "openai_compatible":
-            if provider_api_key("openai_compatible"):
-                st.caption("An API key is saved locally in " + provider_key_source("openai_compatible") + ". The key is never displayed.")
-            if not vault_available:
-                st.caption(f"OS credential-vault status: {vault_reason}. You can still use the local restricted-permission file; it is not encrypted.")
-            if is_local_ai_endpoint(base_url):
-                st.caption("This is a local endpoint. Hirondesk will not add an API key unless you enter one.")
-        if save_ai:
-            try:
-                save_ai_settings(selected_provider, provider_name=provider_name, base_url=base_url, model=model_name)
-                if selected_provider == "openai_compatible" and api_key.strip():
-                    save_provider_api_key("openai_compatible", api_key, storage=storage_choices[storage_choice])
-                st.session_state["connections_flash_message"] = "AI settings saved on this computer. Hirondesk did not test the provider or send a prompt."
-                st.rerun()
-            except (ValueError, CredentialStoreError) as exc:
-                st.error(str(exc))
-        ready, status_message = provider_status(selected_provider)
-        if selected_provider == "manual":
-            st.info(status_message)
-        elif ready:
-            st.success(status_message)
-        else:
-            st.warning(status_message)
-        if selected_provider == "openai_compatible":
-            st.caption("Supported format: OpenAI-compatible Chat Completions. This includes OpenAI API and compatible gateways or local servers such as Ollama/LM Studio. A remote endpoint receives each prompt and may charge its own usage fees. A localhost endpoint needs no account or key; confirm its service is not forwarding requests elsewhere.")
-            if st.button("Forget saved API key", key="forget_custom_ai_key", disabled=not provider_api_key("openai_compatible")):
-                try:
-                    forget_provider_api_key("openai_compatible")
-                    st.success("Saved AI key removed from available local stores.")
-                    st.rerun()
-                except CredentialStoreError as exc:
-                    st.error(str(exc))
-
-    st.markdown("### Accounts you may choose to use")
-    st.markdown(
-        "- **Claude Code account:** only if Claude Code is your selected provider or you use its interactive drafting tools.\n"
-        "- **AI API account and key:** only for a remote OpenAI-compatible provider. A local Ollama/LM Studio endpoint needs no account.\n"
-        "- **Reactive Resume:** the CV importer accepts a Reactive Resume JSON export only, so an account may be needed to create that file. Built-in Apply now needs a read-only key and a Full access tracking key; the latter also permits deletion in Reactive Resume. Without those keys, local search and document preparation remain available, but Hirondesk's Apply now runner cannot start.\n"
-        "- **LinkedIn:** only if you choose to download your own Experience/Skills archive; Hirondesk never signs in or fetches your profile.\n"
-        "- **GitHub:** only if you choose to share a reviewed, question-only contribution with the community. Employer-site sign-ins are handled by you in the visible browser."
-    )
-
-    with st.container(border=True):
-        st.markdown("### Claude Code account")
-        st.write("When Claude Code is selected, structured AI tasks use a one-shot CLI request with tools disabled and session saving off. For tailored documents, Hirondesk can open the selected job’s private workspace in an interactive Terminal window, where Claude Code keeps its normal permission prompts. This optional setup is not required for other AI providers.")
-        claude_account = settings.get("claude_code_account") if isinstance(settings.get("claude_code_account"), dict) else {}
-        with st.form("claude_code_account_metadata"):
-            claude_label = st.text_input(
-                "Claude account label (optional)",
-                value=str(claude_account.get("display_name") or ""),
-                placeholder="e.g. Personal Claude subscription",
-                key="claude_code_account_label",
-            )
-            claude_email = st.text_input(
-                "Claude account email (optional)",
-                value=str(claude_account.get("account_email") or ""),
-                placeholder="name@example.com",
-                key="claude_code_account_email",
-            )
-            save_claude_metadata = st.form_submit_button("Save Claude account label")
-        if save_claude_metadata:
-            settings["claude_code_account"] = {
-                "display_name": claude_label.strip()[:120],
-                "account_email": claude_email.strip()[:254],
-            }
-            _save_local_settings(settings)
-            st.session_state["connections_flash_message"] = "Claude account label saved privately. This information does not sign in to Claude Code."
-            st.rerun()
-        executable = claude_code_path()
-        if executable:
-            # One status slot above the button: Refresh updates it instead of adding a second message.
-            status_slot = st.container()
-            refresh_status = st.button("Refresh Claude Code sign-in status", key="connections_refresh_claude_status")
-            if selected_provider == "claude_code" or refresh_status:
-                ready, status_message = claude_subscription_status(force=refresh_status)
-                if ready:
-                    status_slot.success(status_message)
-                else:
-                    status_slot.warning(status_message)
-            else:
-                status_slot.caption("Claude Code sign-in was not checked because another provider is selected. Claude Code is only needed for its optional interactive workspace and background draft-generation queue.")
-            if st.button("Open Claude Code sign-in in Terminal", key="connections_open_claude_login", width="stretch"):
-                try:
-                    open_claude_login_terminal(database_path().parent)
-                    st.success("Terminal opened. Complete sign-in in Claude Code; Hirondesk will not see or store the sign-in details.")
-                except RuntimeError as exc:
-                    st.error(str(exc))
-        else:
-            if selected_provider == "claude_code":
-                st.warning("Claude Code CLI is not installed or is not on the dashboard’s PATH.")
-            else:
-                st.caption("Claude Code is not installed; it is optional unless you want its interactive workspace or background draft-generation queue.")
-            st.link_button("Open Claude Code installation guide", "https://code.claude.com/docs/en/quickstart", width="stretch")
-            st.caption("After installation, restart the dashboard and use the sign-in button. Claude Code account sign-in is separate from any API key.")
-        st.caption("For tailored documents, choose a job in Application desk, create and review its brief, then explicitly allow Claude Code to open that one workspace.")
-
-    with st.container(border=True):
-        st.markdown("### What your selected AI provider does")
-        st.markdown(
-        "1. **Structured AI tasks:** job extraction, answer translation, drafting, and review use the provider selected above. Claude Code runs through its local CLI; an OpenAI-compatible service receives a direct request from Hirondesk; a localhost model endpoint can process the request on this computer.\n"
-        "2. **Manual AI work:** create a job brief locally, then download it and upload it to any AI service or local model you choose. This upload happens outside Hirondesk; the brief can contain candidate facts, the posting, and approved answers.\n"
-        "3. **AI off:** local profile, search, answer-library, and document review tools remain available, and you can prepare files manually. The interactive isolated job workspace and background multi-role draft generation queue currently require Claude Code."
-        )
 
 
 def _infrastructure_tab(jobs: list[dict]) -> None:
@@ -6160,150 +5598,6 @@ def _application_desk_tab(jobs: list[dict]) -> None:
     st.button("Open your permanent answer library", on_click=_navigate, args=("Answer library",), key="application_desk_open_answer_library")
 
 
-def _workflow_guide_tab() -> None:
-    st.caption("Use this guide when you are unsure where to click, when to open Terminal, what Python does, how AI fits in, or when your documents reach Reactive Resume.")
-    with st.expander("Starting the workspace: when to use Terminal", expanded=False):
-        st.markdown(
-            "**If the dashboard is already open, you can stay in the browser.** For normal job searching, reviewing, and moving selected jobs, use the dashboard buttons. "
-            "Terminal is only needed to start the local dashboard, do the one-time browser/contact setup, optionally sign in to Claude Code, and run the exact command shown for one application."
-        )
-        st.markdown("**To start the dashboard on this Mac:** open Terminal and run these lines:")
-        st.code(f'cd "{PROJECT_ROOT}"\n./run.sh', language="bash")
-        st.caption("Leave that Terminal window open while using the dashboard. Open the local address it prints (usually http://localhost:8501). Press Control+C in that same window when you want to stop the dashboard.")
-        with st.expander("Only if this computer has not been set up for the browser flow yet"):
-            st.markdown("If browser-assisted applications are unavailable or the dashboard asks you to refresh browser support, rerun the installer:")
-            st.code(f'cd "{PROJECT_ROOT}"\n./install.sh', language="bash")
-            web_pages.command_block(SimpleNamespace(project_root=PROJECT_ROOT), "hirondesk apply profile setup", key="guide_profile_setup", interactive=True, title="Contact profile setup")
-            st.caption("On macOS 13, if Playwright cannot install Chromium, Hirondesk can use Google Chrome when it is installed. Otherwise the dashboard will explain that browser-assisted applications are unavailable. The private contact setup is needed before an application and can be edited locally. Use only the exact job-specific command shown in the dashboard.")
-
-    st.markdown("### The complete path")
-    steps = [
-        ("1", "Set up", "Profile, languages, search terms and connections"),
-        ("2", "Discover", "Python searches selected sources when you ask"),
-        ("3", "Select", "Compare, shortlist and organize roles"),
-        ("4", "Prepare", "Create one private, role-specific brief"),
-        ("5", "Review", "Approve answers and accurate PDFs"),
-        ("6", "Apply", "Python opens one visible application"),
-        ("7", "Track", "RxResume keeps documents and outcome"),
-    ]
-    flow_html = ['<div class="autopilot-workflow-map">']
-    for index, (number, title, note) in enumerate(steps):
-        flow_html.append(
-            '<div class="autopilot-workflow-node">'
-            f'<span class="autopilot-workflow-number">{number}</span>'
-            f'<strong>{html_lib.escape(title)}</strong>'
-            f'<small>{html_lib.escape(note)}</small>'
-            '</div>'
-        )
-        if index < len(steps) - 1:
-            flow_html.append('<div class="autopilot-workflow-arrow" aria-hidden="true">→</div>')
-    flow_html.append('</div>')
-    st.markdown("".join(flow_html), unsafe_allow_html=True)
-    st.caption("You make every job choice and final submission decision. Python collects and organizes; your selected AI provider can help draft documents; Reactive Resume tracks applications and holds their attachments.")
-
-    st.markdown("### Step-by-step")
-    guide_steps = [
-        (
-            "01 · Open the workspace",
-            "Do this once when starting the local app. If the dashboard is already open, stay in the browser; you do not need Terminal for everyday search or review.",
-            "The Streamlit dashboard is the main workspace. Terminal is used for initial setup and the one-job application command, which keeps the browser session visible and reviewable.",
-        ),
-        (
-            "02 · Confirm your profile and connections",
-            "Use **Candidate profile** to choose English or German and review your experience, language levels and editable skill phrases. Use **Sources & settings** for search terms, boards and feeds. Use **Connections** and **System & sync** to check account links.",
-            "Before an application, the private contact profile needs your name and email. If it is not ready, the Application desk shows the Terminal command `hirondesk apply profile setup`. Contact details are stored locally by default. When you approve an employer form or submission, the selected answers and documents are sent to that employer. Reactive Resume receives only the tracker entry and the PDFs you chose for that role, never your answer library.",
-        ),
-        (
-            "03 · Find jobs with Python",
-            "Open **Discover jobs**, choose a city, country, regional remote, or worldwide remote scope, enter a location when needed, then select your role phrases and any CV skills/software. Choose sources and press **Run Python scan**. Searches run only when you press the button.",
-            "Python reads selected public APIs, company boards, feeds and EnglishJobs.de listings. For Google or another portal, open its search page, copy original employer posting URLs into the multi-link table under Discover jobs, and choose AI scrape. Python checks robots.txt and fetches permitted public pages; with your consent, the selected AI provider extracts the employer, title, location, work setup, employment type, date and description. Each click handles up to 15 links, one at a time with a short pause, and the next click continues the queue. Claude Code uses your signed-in Claude account; an OpenAI-compatible provider uses the configured endpoint and may require its own key. Results are previews until you select cards and add them to the pipeline or shortlist. Hirondesk does not scrape Google's result page.",
-        ),
-        (
-            "04 · Review and organize roles",
-            "Use **Job overview** to see all roles and their current stages. Use **Rank & shortlist** to compare job descriptions with evidence from your CV. Use the board in **Application desk** to move several selected jobs together, reject them, mark them not interested or remove local records.",
-            "Yellow means possible duplicate; check the employer, title, location and posting date before keeping both. A recent application color takes priority: green for less than two months, red from two to less than six months. Blue means a role is in your pipeline but you have not applied. These colors are review cues; your explicit rejection and six-month reapply checks still control the workflow.",
-        ),
-        (
-            "05 · Check the Answer library before tailoring",
-            "Open **Answer library** and focus the table on approved answers, answers to review or questions awaiting your answer. Review language pairs and approve only answers that are accurate. Similar questions that need opposite answers belong in different rows.",
-            "Only an exact approved answer in the posting's language can be reused. If an application reveals a new question, the process pauses. Add a definite answer, choose its category and language, translate/review the pair if needed, and check the final approval box before continuing.",
-        ),
-        (
-            "06 · Create a brief and use your AI",
-            "Move one role to **Shortlist** or **Prepare**, then open **Application desk** and select that one job. Choose the language and click **Create AI brief**. Choose the general option to download it for a service/model of your choice, or Claude Code for its isolated local workspace.",
-            "The brief is created locally and includes the posting, selected profile facts and only approved answers in that language. Uploading it to a remote AI service shares that content with the provider. Ask your chosen AI to return a tailored CV, a motivation letter and a claims audit. Check every date, skill, metric, certification and statement against your real experience. Do not use a draft until you are satisfied it is accurate.",
-        ),
-        (
-            "07 · Save reviewed PDFs",
-            "In **Application desk**, upload the reviewed resume PDF and, if you created one, the reviewed motivation-letter PDF. Click **Save reviewed PDFs locally**. The page then shows the exact command for this job.",
-            "The local copies stay private in the Hirondesk data folder. When you run the command, Hirondesk attaches those PDFs (and selected Reactive Resume document IDs when used) to that job's Saved Reactive Resume entry and reads the entry back to verify the files. It will not replace a conflicting existing attachment; it stops and asks you to review that tracker record.",
-        ),
-        (
-            "08 · Start one application from Terminal",
-            "Copy the exact command shown on **Application desk** and run it in Terminal. For local PDFs it looks like `application-autopilot apply start JOB_ID --resume-pdf \"/path/to/resume.pdf\" --letter-pdf \"/path/to/letter.pdf\"`. Type the requested `APPLY JOB_ID` only after checking the employer and role.",
-            "The Python application runner checks prior applications and rejected status, creates or links the Saved RxResume entry, attaches and verifies the chosen PDFs, then opens the employer site in a visible browser. You sign in yourself, review the form, and confirm any clearly labelled Apply action. Contact fields are filled only when clearly identified; legal/consent choices and verification challenges stay with you.",
-        ),
-        (
-            "09 · Finish and verify tracking",
-            "Complete the employer form. If an unfamiliar question appears, answer it in the library and get it approved before restarting. Review the final page, role, website and files. Type `SUBMIT JOB_ID` only when you want to submit.",
-            "After a clear employer confirmation, Hirondesk records the attempt locally, moves the same Reactive Resume entry from Saved to Applied, then reads it back and verifies that the resume and (if supplied) motivation letter are still attached. The final tracker record therefore contains both the outcome and the tailored application documents. If confirmation is unclear, the local record is marked uncertain and RxResume stays Saved; check the employer site or email before resolving it. The Application desk shows commands to sync a confirmed result if the tracker update needs attention.",
-        ),
-    ]
-    for title, user_action, system_action in guide_steps:
-        with st.container(border=True):
-            st.markdown(f"#### {title}")
-            action_col, system_col = st.columns(2)
-            action_col.markdown("**What you do**")
-            action_col.write(user_action)
-            system_col.markdown("**What the app does**")
-            system_col.write(system_action)
-
-    st.markdown("### When to use each tool")
-    tool_rows = [
-        {"Tool": "Dashboard", "Use it for": "Search controls, selecting jobs, matching, pipeline stages, answer review, language/profile review, PDFs and setup health."},
-        {"Tool": "Python", "Use it for": "Public source searches on demand, safe job-page reading, matching helpers and the one-job application runner. You do not need to write Python for normal use."},
-        {"Tool": "Terminal", "Use it for": "Starting the dashboard, one-time browser/profile setup, signing into Claude Code, and running the exact `apply start` command displayed for a selected job."},
-        {"Tool": "Your AI provider", "Use it for": "Drafting a role-specific CV and motivation letter from the prepared brief, then producing a claims audit. You review and upload the final PDFs."},
-        {"Tool": "Reactive Resume", "Use it for": "Your original resume/letter library plus the application tracker. Each job's Saved entry receives the reviewed application PDFs; a verified submission moves that entry to Applied."},
-    ]
-    st.dataframe(tool_rows, hide_index=True, width="stretch")
-
-    st.markdown("### Color guide")
-    st.markdown(
-        "⭐ **Light orange** — starred: a role you are very excited about. Always shown on top and before every other color.  "
-        "🟩 **Light green** — applied within the last two calendar months.  "
-        "🟥 **Light red** — applied from two up to (but not including) six months ago.  "
-        "🟨 **Light yellow** — a possible duplicate needs review.  "
-        "🟦 **Light blue** — already in the pipeline and not yet applied."
-    )
-    st.caption("When multiple cues apply, a recent application color is shown before duplicate or pipeline colors. Six months after an application, the recent-application tint ends; other duplicate and pipeline signals can then show again.")
-
-    st.markdown("### Where to find things in this workspace")
-    workspace_rows = [
-        {"Section": "Home", "Tab": "Command center", "Purpose": "Today's focus: roles to triage, follow-ups, deadlines, interviews, integrity warnings, funnel and best next roles."},
-        {"Section": "Home", "Tab": "Command center → How Hirondesk works", "Purpose": "A plain-language map of the full process, dashboard pages, tools and color signals."},
-        {"Section": "Find", "Tab": "Discover jobs", "Purpose": "Select location, search phrases, skills, public sources and job cards."},
-        {"Section": "Find", "Tab": "Discover jobs → Saved for later", "Purpose": "Postings you found but are not ready to decide on: kept out of every working list, with a reminder date and a note, until you bring them back or drop them."},
-        {"Section": "Find", "Tab": "Rank & shortlist", "Purpose": "Ranked list or job cards with CV evidence; transparent review-priority score, deal-breakers, language gate, deadlines and posting integrity; batch shortlist."},
-        {"Section": "Find", "Tab": "Job overview", "Purpose": "One searchable table of all roles with stage, application date, color signal and tracker state."},
-        {"Section": "Apply", "Tab": "Application desk", "Purpose": "Board: every role by stage; move several together, reject or archive old records. Prepare & apply · batch mode: select several roles, Claude drafts CV + letter for each in a background queue, you review, edit and approve PDFs. Detail mode: integrity gate, brief, PDFs, ATS check and the one-job command."},
-        {"Section": "Apply", "Tab": "Apply now", "Purpose": "Every role with a reviewed CV and letter, in your order. Reorder, tick the ones to send and start them one after another in Terminal with the usual APPLY/SUBMIT confirmations."},
-        {"Section": "Apply", "Tab": "Answer library", "Purpose": "Keep bilingual application answers, review new questions and approve exact reuse."},
-        {"Section": "Apply", "Tab": "Follow-ups", "Purpose": "Silent applications and finished interviews with editable follow-up / thank-you drafts. You send them yourself."},
-        {"Section": "Apply", "Tab": "Interview prep", "Purpose": "Private STAR story bank, likely questions per posting, gaps and a prep pack for a mock interview with your AI of choice."},
-        {"Section": "Grow", "Tab": "Applications & insights", "Purpose": "Review imported Reactive Resume history, stats and missing original posting links."},
-        {"Section": "Grow", "Tab": "Reports & salary", "Purpose": "Offline HTML dashboard export and bring-your-own-data salary benchmarks."},
-        {"Section": "Grow", "Tab": "Skill intelligence", "Purpose": "Skill demand, gap heatmap, prioritised learning plan and study log."},
-        {"Section": "Setup", "Tab": "Positioning", "Purpose": "Optional primary and adjacent-career profiles, automatic job matching, per-role overrides, and per-profile base CVs."},
-        {"Section": "Setup", "Tab": "Candidate profile", "Purpose": "Review English/German profile wording, languages and skills."},
-        {"Section": "Setup", "Tab": "Sources & settings", "Purpose": "Add/remove search terms, save company boards and configure public feeds."},
-        {"Section": "Setup", "Tab": "Connections", "Purpose": "Choose an AI provider and check optional Claude Code sign-in."},
-        {"Section": "Setup", "Tab": "System & sync", "Purpose": "Check local setup health, AI status and send selected roles to Reactive Resume."},
-    ]
-    st.dataframe(workspace_rows, hide_index=True, width="stretch")
-    st.info("The full printable/readable guide is also saved in the project as `docs/WORKSPACE_GUIDE.md`.")
-
-
 def _clear_pending_application_form_state() -> None:
     job_id = st.session_state.pop("_autopilot_reset_application_form", None)
     if job_id is None:
@@ -6421,7 +5715,6 @@ def _sidebar(page: str, jobs: list[dict], hidden_duplicates: list[dict], counts:
             st.caption(f"{len(hidden_duplicates)} duplicate(s) hidden")
         st.caption("Employer websites handle applications. Only records you select are synced.")
         _sidebar_footer()
-
 
 
 # ------------------------------------------------------------------ updates
