@@ -77,13 +77,15 @@ The bundled place index is `data/places.json`. It is derived from GeoNames under
 
 ## Run
 
-macOS: double-click `Hirondesk.command` in this folder (created by the installer, which can also add a Desktop shortcut), or run:
+macOS: double-click **Hirondesk** (the swallow app) in this folder. The installer creates it and can also add a Desktop shortcut. It runs Hirondesk without a Terminal window: the swallow stays in the Dock while Hirondesk runs, and quitting it from the Dock stops Hirondesk. Its messages go to `.application-autopilot/hirondesk.log`. If the Hirondesk folder is in Documents or on the Desktop, macOS asks once whether Hirondesk may access that folder: answer OK. `Hirondesk.command` does the same in a Terminal window, or run:
 
     ./run.sh
 
-Windows:
+Windows (the installer can add a Desktop shortcut with the swallow icon):
 
     .\run.ps1
+
+Linux: `./run.sh`; the installer can add Hirondesk to your applications menu.
 
 The dashboard opens locally. Launching it again while it runs reopens the same page instead of starting a second copy. To stop it, use **Quit** at the bottom of the sidebar (or press Control+C in its terminal window); closing the browser tab alone leaves it running. For command-line help, activate the environment and run hirondesk --help. The original application-autopilot command remains as a compatibility alias.
 

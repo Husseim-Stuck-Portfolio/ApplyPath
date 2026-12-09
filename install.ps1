@@ -48,3 +48,26 @@ if ($Update -and (Test-Path $Stamp) -and ((Get-Content $Stamp -Raw).Trim() -eq $
     Set-Content -Path $Stamp -Value $Fingerprint
 }
 if (-not $Update) { Write-Output "Hirondesk is installed. Start it with .\run.ps1" }
+
+# Optional Desktop shortcut with the swallow icon: only with the user's consent, and only when someone can answer.
+if (-not $Update -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+    $Desktop = [Environment]::GetFolderPath("Desktop")
+    $Shortcut = Join-Path $Desktop "Hirondesk.lnk"
+    if ($Desktop -and -not (Test-Path $Shortcut)) {
+        $Answer = Read-Host "Add a Hirondesk shortcut to your Desktop? [y/N]"
+        if ($Answer -match "^[Yy]$") {
+            try {
+                $Link = (New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut)
+                $Link.TargetPath = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+                $Link.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Root 'run.ps1')`""
+                $Link.WorkingDirectory = $Root
+                $Link.IconLocation = Join-Path $Root "src\application_autopilot\resources\brand\hirondesk.ico"
+                $Link.Description = "Start Hirondesk"
+                $Link.Save()
+                Write-Output "Shortcut added to your Desktop."
+            } catch {
+                Write-Output "Could not create the Desktop shortcut: $_"
+            }
+        }
+    }
+}
