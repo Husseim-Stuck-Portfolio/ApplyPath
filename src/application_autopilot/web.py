@@ -405,6 +405,32 @@ def _updates_settings_section() -> None:
             st.markdown(app_update.whats_new([latest]))
 
 
+# Streamlit keeps the scroll position when the page changes, so a new page would open in the middle.
+_SCROLL_TO_TOP_HTML = """<script>
+(function () {
+  var doc = window.parent.document;
+  function top() {
+    var main = doc.querySelector('[data-testid="stMain"]');
+    if (main) { main.scrollTo(0, 0); }
+  }
+  // again while the new page is drawn, as it can grow after the first call
+  [0, 60, 250, 600].forEach(function (delay) { setTimeout(top, delay); });
+})();
+</script>"""
+
+
+def _scroll_to_top(page: str) -> None:
+    """Open a page at its top (called once per page change)."""
+    import streamlit.components.v1 as components
+
+    count = int(st.session_state.get("scroll_to_top_count", 0)) + 1
+    st.session_state["scroll_to_top_count"] = count
+    # A zero-height frame. Its text must differ each time: Streamlit keeps a frame whose content did not change,
+    # and the script would not run again.
+    with st.sidebar:
+        components.html(f"<!-- {html_lib.escape(page)} #{count} -->" + _SCROLL_TO_TOP_HTML, height=0)
+
+
 def main() -> None:
     _clear_pending_application_form_state()
     _clear_pending_duplicate_selection()
@@ -452,6 +478,9 @@ def main() -> None:
         pass
     page = _current_page()
     _sidebar(page, jobs, hidden_duplicates, counts, badges)
+    if st.session_state.get("last_page_shown") != page:
+        st.session_state["last_page_shown"] = page
+        _scroll_to_top(page)
     ctx = SimpleNamespace(
         status_labels=STATUS_LABELS,
         project_root=PROJECT_ROOT,

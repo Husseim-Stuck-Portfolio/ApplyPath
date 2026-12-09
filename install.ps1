@@ -30,8 +30,9 @@ if (-not (Test-Path ".venv\Scripts\python.exe")) { & $PythonCommand @PythonArgs 
 $EnvPython = Join-Path $Root ".venv\Scripts\python.exe"
 # Dependencies are reinstalled only when pyproject.toml changed since the last successful install.
 $Stamp = Join-Path $Root ".venv\.hirondesk-dependencies"
-$Fingerprint = (Get-FileHash -Algorithm SHA256 (Join-Path $Root "pyproject.toml")).Hash.ToLower()
-if ($Update -and (Test-Path $Stamp) -and ((Get-Content $Stamp -Raw).Trim() -eq $Fingerprint)) {
+# Everything in pyproject.toml but the version: a release that only bumps the version reinstalls nothing.
+$Fingerprint = (& $EnvPython (Join-Path $Root "src\application_autopilot\dependency_fingerprint.py") (Join-Path $Root "pyproject.toml") | Out-String).Trim()
+if ($Update -and $Fingerprint -and (Test-Path $Stamp) -and ((Get-Content $Stamp -Raw).Trim() -eq $Fingerprint)) {
     Write-Output "Dependencies unchanged."
 } else {
     & $EnvPython -m pip install --upgrade pip

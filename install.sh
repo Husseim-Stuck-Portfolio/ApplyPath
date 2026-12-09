@@ -40,8 +40,9 @@ if [[ ! -x .venv/bin/python ]]; then "$PYTHON_BIN" -m venv .venv; fi
 # Dependencies are reinstalled only when pyproject.toml changed since the last successful install,
 # so most updates take seconds. The fingerprint lives in .venv: a new environment installs everything.
 STAMP=".venv/.hirondesk-dependencies"
-FINGERPRINT="$(.venv/bin/python -c 'import hashlib; print(hashlib.sha256(open("pyproject.toml", "rb").read()).hexdigest())')"
-if [[ "$UPDATE" == "1" && -f "$STAMP" && "$(cat "$STAMP")" == "$FINGERPRINT" ]]; then
+# Everything in pyproject.toml but the version: a release that only bumps the version reinstalls nothing.
+FINGERPRINT="$(.venv/bin/python src/application_autopilot/dependency_fingerprint.py pyproject.toml || true)"  # empty on error: reinstall
+if [[ "$UPDATE" == "1" && -n "$FINGERPRINT" && -f "$STAMP" && "$(cat "$STAMP")" == "$FINGERPRINT" ]]; then
   echo "Dependencies unchanged."
 else
   .venv/bin/python -m pip install --upgrade pip
