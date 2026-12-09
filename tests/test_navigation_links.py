@@ -18,8 +18,10 @@ def _module_constant(path: Path, name: str):
     raise AssertionError(f"{name} not found in {path.name}")
 
 
-NAV_SECTIONS = _module_constant(SOURCE / "web.py", "NAV_SECTIONS")
-PAGE_ALIASES = _module_constant(SOURCE / "web.py", "PAGE_ALIASES")
+NAV_SECTIONS = _module_constant(SOURCE / "web_common.py", "NAV_SECTIONS")
+PAGE_ALIASES = _module_constant(SOURCE / "web_common.py", "PAGE_ALIASES")
+# every module that draws dashboard pages
+PAGE_MODULES = (SOURCE / "web.py", SOURCE / "web_pages.py", *sorted((SOURCE / "views").glob("*.py")))
 PAGE_NAMES = {name for _, pages in NAV_SECTIONS for name, _ in pages}
 VALID = PAGE_NAMES | set(PAGE_ALIASES)
 
@@ -35,7 +37,7 @@ PATTERNS = (
 class NavigationLinkTests(unittest.TestCase):
     def test_every_link_target_is_a_page(self):
         found = []
-        for path in (SOURCE / "web.py", SOURCE / "web_pages.py"):
+        for path in PAGE_MODULES:
             text = path.read_text(encoding="utf-8")
             for pattern in PATTERNS:
                 found += [(path.name, target) for target in pattern.findall(text)]
