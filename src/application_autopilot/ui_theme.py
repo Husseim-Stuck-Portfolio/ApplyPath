@@ -50,6 +50,7 @@ CSS = """
   [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] { margin-bottom: 0; }
   .ap-brand { display: flex; flex-direction: column; align-items: center; gap: .45rem; margin: .2rem 0 .5rem; text-align: center; }
   .ap-brand-logo { width: 95%; max-width: 17rem; height: auto; display: block; }
+  .ap-sidebar-meta { text-align: center; font-size: .8rem; color: #9fb6c8; width: 100%; }
   .ap-brand-sub { font-size: .74rem; color: #9fb6c8; }
   .ap-nav-section { font-size: .68rem; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: #7f9bb1 !important; margin: .9rem 0 .15rem .35rem; }
   .ap-side-progress { background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.08); border-radius: 12px; padding: .65rem .75rem; margin-top: .4rem; }

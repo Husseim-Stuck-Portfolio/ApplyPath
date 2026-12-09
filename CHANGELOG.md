@@ -4,6 +4,9 @@ Notable project changes are recorded here. Each version is published as a GitHub
 
 ## Unreleased
 
+## 0.2.3 — 2026-12-09
+
+- **Changed** the bottom of the sidebar: the version, Check for updates and Quit are centred.
 - **Added** the swallow icon to start Hirondesk: on macOS the installer creates **Hirondesk.app**, which runs Hirondesk without a Terminal window, keeps the swallow in the Dock while it runs and stops it when you quit it from the Dock; on Windows it can add a Desktop shortcut with the icon; on Linux, an applications menu entry.
 
 ## 0.2.2 — 2026-12-07
