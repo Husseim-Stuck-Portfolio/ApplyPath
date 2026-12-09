@@ -4,6 +4,11 @@ Notable project changes are recorded here. Each version is published as a GitHub
 
 ## Unreleased
 
+## 0.2.4 — 2026-12-09
+
+- **Fixed** pages opening in the middle: a page you open now starts at its top.
+- **Changed** updates are faster: dependencies are reinstalled only when they change, not for every new version (the first update after this one still reinstalls them once).
+
 ## 0.2.3 — 2026-12-09
 
 - **Changed** the bottom of the sidebar: the version, Check for updates and Quit are centred.
