@@ -878,8 +878,9 @@ def _sidebar_footer() -> None:
     """Bottom of the sidebar: which version runs, check for a new one, and stop Hirondesk."""
     installed = _installed_release()
     st.divider()
-    st.caption(f"Hirondesk {installed}" if installed else "Hirondesk · development copy")
-    actions = st.container(horizontal=True)
+    version = f"Hirondesk {installed}" if installed else "Hirondesk · development copy"
+    st.markdown(f"<div class='ap-sidebar-meta'>{html_lib.escape(version)}</div>", unsafe_allow_html=True)
+    actions = st.container(horizontal=True, horizontal_alignment="center")
     if installed and actions.button("Check for updates", key="sidebar_check_updates"):
         state = app_update.check(database_path().parent, force=True)
         missed = app_update.missed_releases(installed, state["releases"])
@@ -896,7 +897,7 @@ def _sidebar_footer() -> None:
         st.session_state["confirm_quit"] = True
     message = st.session_state.get("sidebar_update_message")
     if message:
-        st.caption(message)
+        st.markdown(f"<div class='ap-sidebar-meta'>{html_lib.escape(str(message))}</div>", unsafe_allow_html=True)
     if st.session_state.get("confirm_quit"):
         st.caption("Stop Hirondesk? Unsaved text in open forms is lost.")
         confirm = st.container(horizontal=True)
