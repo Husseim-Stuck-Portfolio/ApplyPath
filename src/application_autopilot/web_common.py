@@ -1,16 +1,19 @@
-"""Helpers shared by the dashboard pages: project paths, local settings, page headers, dates."""
+"""Helpers shared by the dashboard pages: navigation, project paths, local settings, page headers, widget keys, dates."""
 
 from __future__ import annotations
 
+import hashlib
 import html as html_lib
 import json
 import os
+import re
 import tempfile
 from datetime import date, datetime
 from pathlib import Path
 
 import streamlit as st
 
+from application_autopilot.ai_provider import selected_ai_provider
 from application_autopilot.db import database_path
 from application_autopilot.filesystem_security import restrict_file_descriptor
 
@@ -97,3 +100,92 @@ def _page_hero(kicker: str, title: str, description: str) -> None:
 
 def _rxresume_status_key(application: dict) -> str:
     return str(application.get("status") or "unknown").strip().casefold().replace(" ", "_")
+
+
+def _candidate_profile_path() -> Path:
+    return database_path().parent / "candidate_profile.json"
+
+
+STATUS_LABELS = {
+    "discovered": "New",
+    "reviewing": "Reviewing",
+    "shortlisted": "Shortlisted",
+    "preparing": "Preparing",
+    "ready_for_review": "Ready for review",
+    "submitted_verified": "Submitted (verified)",
+    "submission_unknown": "Applied · check confirmation",
+    "rxresume_saved": "Saved in RxResume",
+    "screening": "Screening",
+    "interview": "Interview",
+    "offer": "Offer",
+    "rejected": "Rejected",
+    "not_interested": "Not interested",
+    "closed": "Closed",
+}
+
+
+def _preferred_ai_provider() -> str:
+    return selected_ai_provider()
+
+
+def _skill_learning_path() -> Path:
+    return database_path().parent / "skill_learning.json"
+
+
+def _load_skill_learning() -> dict:
+    try:
+        value = json.loads(_skill_learning_path().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        value = {}
+    if not isinstance(value, dict):
+        value = {}
+    skills = value.get("skills") if isinstance(value.get("skills"), dict) else {}
+    sessions = value.get("sessions") if isinstance(value.get("sessions"), list) else []
+    custom_skills = value.get("custom_skills") if isinstance(value.get("custom_skills"), list) else []
+    return {
+        "schema_version": 1,
+        "skills": {str(name): record for name, record in skills.items() if isinstance(record, dict)},
+        "sessions": [record for record in sessions if isinstance(record, dict)],
+        "custom_skills": [record for record in custom_skills if isinstance(record, dict)],
+    }
+
+
+def _stable_widget_key(prefix: str, identity: str) -> str:
+    digest = hashlib.sha1(identity.encode("utf-8")).hexdigest()[:14]
+    return f"{prefix}_{digest}"
+
+
+NAV_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    ("Home", (("Command center", "🏠"),)),
+    ("Find", (("Discover jobs", "🔎"), ("Rank & shortlist", "🎯"), ("Job overview", "🗂️"))),
+    ("Apply", (("Application desk", "📝"), ("Apply now", "🚀"), ("Answer library", "💬"), ("Follow-ups", "⏰"), ("Interview prep", "🎤"))),
+    ("Grow", (("Applications & insights", "📈"), ("Reports & salary", "📊"), ("Skill intelligence", "🧠"))),
+    ("Setup", (("Positioning", "🧭"), ("Candidate profile", "👤"), ("Sources & settings", "⚙️"), ("Connections", "🔌"), ("System & sync", "🛠️"))),
+)
+
+
+PAGE_NAMES = tuple(name for _, pages in NAV_SECTIONS for name, _ in pages)
+
+
+PAGE_ALIASES = {"Overview": "Command center", "Infrastructure": "System & sync", "Saved for later": "Discover jobs",
+                "Rank & triage": "Rank & shortlist", "Match & shortlist": "Rank & shortlist", "Pipeline": "Application desk",
+                "How it works": "Command center"}
+
+
+def _page_slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.casefold()).strip("-")
+
+
+def _navigate(page: str) -> None:
+    if page == "Saved for later":  # lives inside Discover jobs: open that section
+        st.session_state["open_saved_for_later"] = True
+    if page == "How it works":  # lives inside Command center: open the guide
+        st.session_state["open_how_it_works"] = True
+    page = PAGE_ALIASES.get(page, page)
+    if page not in PAGE_NAMES:
+        page = "Command center"
+    st.session_state["autopilot_page"] = page
+    try:
+        st.query_params["page"] = _page_slug(page)
+    except Exception:  # query params are a convenience only
+        pass
