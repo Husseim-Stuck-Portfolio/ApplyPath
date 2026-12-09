@@ -24,7 +24,7 @@ class WebLayoutTests(unittest.TestCase):
 
     def test_pages_live_in_views(self):
         views = {path.stem for path in (PACKAGE / "views").glob("*.py")} - {"__init__"}
-        self.assertTrue({"guide", "connections", "insights", "answers", "candidate", "sources", "skills"} <= views)
+        self.assertTrue({"guide", "connections", "insights", "answers", "candidate", "sources", "skills", "application_desk", "job_overview"} <= views)
         self.assertFalse((PACKAGE / "pages").exists(), "Streamlit would show a pages/ folder as extra pages")
 
 

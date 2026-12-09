@@ -189,3 +189,15 @@ def _navigate(page: str) -> None:
         st.query_params["page"] = _page_slug(page)
     except Exception:  # query params are a convenience only
         pass
+
+
+def _save_setting_changes(**changes) -> None:
+    """Save only these keys, on top of the latest file.
+
+    Widgets call this from on_change, i.e. only when the user changes them in this tab. Saving whenever a
+    widget differs from the file let an old tab, reconnecting with its old values, undo choices made in
+    another tab.
+    """
+    settings = _load_local_settings()
+    settings.update(changes)
+    _save_local_settings(settings)
