@@ -486,7 +486,7 @@ def _community_share_dialog(selected: list[dict], shared_before: set[str], data_
 def _community_questions_box(entries: list[dict], data_dir: Path) -> None:
     """Answer library, top of the page: the bar and one Share button; everything else opens on demand. Answers never leave."""
     from application_autopilot import community_questions as community
-    from application_autopilot.community_contributions import CommunityContributionError, question_contribution_json
+    from application_autopilot.community_contributions import CommunityContributionError, question_contribution_json, shareable_wording
     from application_autopilot.private_store import load_json, save_json
 
     with st.container(border=True):
@@ -498,7 +498,7 @@ def _community_questions_box(entries: list[dict], data_dir: Path) -> None:
         # merged wordings: {dropped question id: id of the wording kept}; only the kept one is shared
         merged = dict(load_json("community_merged.json", {}, data_dir) or {})
         # questions you met or added yourself; Hirondesk's own starter questions and the community's are already shared
-        to_share = [item for item in entries if str(item.get("question") or "").strip()
+        to_share = [item for item in entries if shareable_wording(item)  # blank or too-short questions are never offered
                     and item.get("source") not in {"community", "seeded_draft", "paired_translation"}
                     and str(item.get("id")) not in shared_before and str(item.get("id")) not in merged]
         _community_bar(len(to_share))

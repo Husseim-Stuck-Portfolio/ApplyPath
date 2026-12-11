@@ -4,6 +4,8 @@ Notable project changes are recorded here. Each version is published as a GitHub
 
 ## Unreleased
 
+- **Fixed** sharing questions with the community stopping with "A selected question is blank or too short": blank or too-short questions are no longer offered for sharing, and any that slip into a selection are left out.
+
 ## 0.2.4 — 2026-12-09
 
 - **Fixed** pages opening in the middle: a page you open now starts at its top.
