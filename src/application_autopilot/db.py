@@ -231,6 +231,26 @@ def get_job(connection: sqlite3.Connection, job_id: int) -> tuple[sqlite3.Row | 
     return job, sources
 
 
+BEFORE_SHORTLIST = {"discovered", "reviewing", "rxresume_saved"}
+
+
+def mark_documents_approved(connection: sqlite3.Connection, job_id: int) -> str | None:
+    """After the person approves a role's CV and letter: shortlist it if it was not yet, then mark it ready to apply.
+
+    Before, only a role already in Shortlist or Prepare moved on; a role drafted straight from Discover stayed there,
+    showed up in Apply now and then failed with "Move this role to Shortlist or Prepare". Returns the new status.
+    """
+    row = connection.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    if row is None:
+        return None
+    status = str(row["status"])
+    if status in BEFORE_SHORTLIST and update_status(connection, job_id, "shortlisted"):
+        status = "shortlisted"
+    if status in {"shortlisted", "preparing"} and update_status(connection, job_id, "ready_for_review"):
+        status = "ready_for_review"
+    return status
+
+
 def update_status(connection: sqlite3.Connection, job_id: int, status: str, evidence: str = "") -> bool:
     if status not in STATUSES:
         raise ValueError("Unsupported status: " + status)

@@ -4,6 +4,8 @@ Notable project changes are recorded here. Each version is published as a GitHub
 
 ## Unreleased
 
+- **Fixed** starting an application for a role whose CV and letter you approved straight from Discover: approving them now shortlists the role and marks it ready, instead of failing with "Move this role to Shortlist or Prepare". A role approved earlier, or set to "Saved in RxResume" by a Reactive Resume sync, is shortlisted when its application starts.
+
 ## 0.2.4 — 2026-12-09
 
 - **Fixed** pages opening in the middle: a page you open now starts at its top.
