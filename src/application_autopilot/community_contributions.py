@@ -22,15 +22,25 @@ PUBLIC_CATEGORY_LABELS = {value.casefold(): value for value in (
 )}
 
 
+MIN_QUESTION_LENGTH = 3
+
+
 class CommunityContributionError(ValueError):
     pass
+
+
+def shareable_wording(entry: dict) -> str:
+    """The question wording as it would be shared, or "" when it is blank or too short to be a question."""
+    text = " ".join(str(entry.get("question") or "").split())[:500]
+    return text if len(text) >= MIN_QUESTION_LENGTH else ""
 
 
 def build_question_contribution(entries: list[dict]) -> dict:
     """Export only selected question wording and public taxonomy fields.
 
     Answers, aliases, employer names, job IDs, dates, source links, and private
-    notes are deliberately never copied to the contribution document.
+    notes are deliberately never copied to the contribution document. Blank or
+    too-short questions are left out instead of stopping the whole export.
     """
     if not isinstance(entries, list) or not entries or len(entries) > 50:
         raise CommunityContributionError("Choose between 1 and 50 questions to prepare a contribution.")
@@ -39,9 +49,9 @@ def build_question_contribution(entries: list[dict]) -> dict:
     for entry in entries:
         if not isinstance(entry, dict):
             continue
-        text = " ".join(str(entry.get("question") or "").split())[:500]
-        if len(text) < 3:
-            raise CommunityContributionError("A selected question is blank or too short.")
+        text = shareable_wording(entry)
+        if not text:
+            continue  # blank or too short: left out
         language = " ".join(str(entry.get("language") or "English").split())[:16] or "English"
         raw_category = " ".join(str(entry.get("category") or "Other").split())[:80] or "Other"
         # A custom category in a private answer library can itself reveal a company,
@@ -63,7 +73,7 @@ def build_question_contribution(entries: list[dict]) -> dict:
             "aliases": [],
         })
     if not questions:
-        raise CommunityContributionError("No valid question wording was selected.")
+        raise CommunityContributionError("The selected questions are blank or too short to share. Choose others.")
     return {"schema_version": 1, "questions": questions}
 
 
