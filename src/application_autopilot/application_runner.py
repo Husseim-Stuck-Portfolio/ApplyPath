@@ -32,6 +32,7 @@ from application_autopilot.db import (
     get_job,
     list_application_history,
     log_activity,
+    mark_documents_approved,
     record_application,
     set_integration_sync,
     update_status,
@@ -392,6 +393,23 @@ def _is_cancelled(value: str) -> bool:
     return value.strip().casefold() in {"cancel", "quit", "q"}
 
 
+def _shortlist_reviewed_role(job_id: int, data_dir: Path) -> str | None:
+    """A role whose CV and letter were already approved but that is not in Shortlist or Prepare (approved before approving
+    shortlisted it, or set to "Saved in RxResume" by a Reactive Resume sync): shortlist it and mark it ready. None if the
+    reviewed CV or letter is missing."""
+    from application_autopilot.draft_queue import prepared_documents
+
+    documents = prepared_documents(job_id, data_dir)
+    if not (documents["resume"] and documents["letter"]):
+        return None
+    connection = connect(data_dir)
+    try:
+        with connection:
+            return mark_documents_approved(connection, int(job_id))
+    finally:
+        connection.close()
+
+
 def _ensure_role_not_rejected(job_id: int, data_dir: Path) -> None:
     connection = connect(data_dir)
     try:
@@ -472,6 +490,8 @@ def start_application(
         raise ValueError("This Reactive Resume history record has no original posting URL. Add a real employer link before starting an application.")
     if job.get("status") in {"closed", "submission_unknown"}:
         raise ValueError("This role is closed or has an uncertain prior submission. Resolve its application history before starting another run.")
+    if job.get("status") not in {"shortlisted", "preparing", "ready_for_review", "submitted_verified"}:
+        job["status"] = _shortlist_reviewed_role(int(job_id), directory) or job.get("status")
     if job.get("status") not in {"shortlisted", "preparing", "ready_for_review", "submitted_verified"}:
         raise ValueError("Move this role to Shortlist or Prepare in the dashboard before starting an application.")
     _require_claude_questions_reviewed(job_id, directory)

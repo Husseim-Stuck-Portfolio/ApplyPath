@@ -8,6 +8,7 @@ Notable project changes are recorded here. Each version is published as a GitHub
 - **Added** CSV export in Reports & salary: a short table of just the positions and their key facts, every saved role with all fields, and every application. The report's own table of positions can also be downloaded as CSV.
 - **Added** a dated history of status changes, so reports show when a rejection or interview happened.
 - **Added** the number of interviews you had, set on every role card (🎤 Interview). Every interview round now counts in Reports & salary and in the report, with a chart of interviews per month on the page and in the report.
+- **Fixed** starting an application for a role whose CV and letter you approved straight from Discover: approving them now shortlists the role and marks it ready, instead of failing with "Move this role to Shortlist or Prepare". A role approved earlier, or set to "Saved in RxResume" by a Reactive Resume sync, is shortlisted when its application starts.
 
 ## 0.2.4 — 2026-12-09
 
