@@ -143,7 +143,7 @@ def _workflow_guide_tab() -> None:
         {"Section": "Apply", "Tab": "Follow-ups", "Purpose": "Silent applications and finished interviews with editable follow-up / thank-you drafts. You send them yourself."},
         {"Section": "Apply", "Tab": "Interview prep", "Purpose": "Private STAR story bank, likely questions per posting, gaps and a prep pack for a mock interview with your AI of choice."},
         {"Section": "Grow", "Tab": "Applications & insights", "Purpose": "Review imported Reactive Resume history, stats and missing original posting links."},
-        {"Section": "Grow", "Tab": "Reports & salary", "Purpose": "Offline HTML dashboard export and bring-your-own-data salary benchmarks."},
+        {"Section": "Grow", "Tab": "Reports & salary", "Purpose": "Offline HTML dashboard, report for the Agentur für Arbeit (PDF or Word), CSV export of every record and bring-your-own-data salary benchmarks."},
         {"Section": "Grow", "Tab": "Skill intelligence", "Purpose": "Skill demand, gap heatmap, prioritised learning plan and study log."},
         {"Section": "Setup", "Tab": "Positioning", "Purpose": "Optional primary and adjacent-career profiles, automatic job matching, per-role overrides, and per-profile base CVs."},
         {"Section": "Setup", "Tab": "Candidate profile", "Purpose": "Review English/German profile wording, languages and skills."},

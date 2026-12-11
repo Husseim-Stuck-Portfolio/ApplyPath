@@ -4,6 +4,10 @@ Notable project changes are recorded here. Each version is published as a GitHub
 
 ## Unreleased
 
+- **Added** a report for the Agentur für Arbeit in Reports & salary: overall applications first, then the applications, rejections and interviews of the last N days, chosen months or a date range. Language, details, sections, columns and notes can be customised, every row can be reviewed and edited, and the report downloads as PDF or Word.
+- **Added** CSV export of every saved role and every application in Reports & salary.
+- **Added** a dated history of status changes, so reports show when a rejection or interview happened.
+
 ## 0.2.4 — 2026-12-09
 
 - **Fixed** pages opening in the middle: a page you open now starts at its top.
