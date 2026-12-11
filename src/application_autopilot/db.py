@@ -98,6 +98,13 @@ CREATE TABLE IF NOT EXISTS reapply_overrides (
     job_id INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
     confirmed_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS status_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    status TEXT NOT NULL,
+    changed_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_status_events_job ON status_events(job_id, changed_at);
 CREATE INDEX IF NOT EXISTS idx_jobs_status_seen ON jobs(status, last_seen_at DESC);
 CREATE INDEX IF NOT EXISTS idx_job_sources_job_id ON job_sources(job_id);
 CREATE INDEX IF NOT EXISTS idx_activity_events_created ON activity_events(created_at DESC);
@@ -255,6 +262,8 @@ def update_status(connection: sqlite3.Connection, job_id: int, status: str, evid
             "UPDATE jobs SET status = ?, status_updated_at = ? WHERE id = ?",
             (status, now_utc(), job_id),
         )
+    if status != previous["status"]:  # dated history of status changes (rejections, interviews) for reports
+        connection.execute("INSERT INTO status_events (job_id, status, changed_at) VALUES (?, ?, ?)", (int(job_id), status, now_utc()))
     if status in applied_statuses and previous["status"] not in applied_statuses:
         now = now_utc()
         connection.execute(
@@ -436,6 +445,10 @@ def list_application_history(connection: sqlite3.Connection) -> list[sqlite3.Row
            FROM application_history h JOIN jobs j ON j.id = h.job_id
            ORDER BY h.applied_on DESC, h.id DESC"""
     ).fetchall()
+
+
+def list_status_events(connection: sqlite3.Connection) -> list[sqlite3.Row]:
+    return connection.execute("SELECT job_id, status, changed_at FROM status_events ORDER BY changed_at, id").fetchall()
 
 
 def list_job_deduplications(connection: sqlite3.Connection) -> list[sqlite3.Row]:
