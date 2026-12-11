@@ -2056,15 +2056,19 @@ def _agency_editor(rows: list[dict], key: str, label: str) -> list[dict]:
     if not rows:
         st.caption(f"{label}: none in this period.")
         return []
-    base = [{"include": True, **{column: row.get(column, "") for column in agency.COLUMNS}} for row in rows]
+    marks = {"recent": "🔵 Last 30 days", "rejected": "🔴 Rejected", "ghosted": "👻 No reply for 30+ days"}
+    base = [{"include": True, "mark": marks.get(str(row.get("mark") or ""), ""), **{column: row.get(column, "") for column in agency.COLUMNS}}
+            for row in rows]
     edited = st.data_editor(
-        base, key=key, hide_index=True, width="stretch", num_rows="dynamic",
-        column_config={"include": st.column_config.CheckboxColumn("Include", default=True),
+        base, key=key, hide_index=True, width="stretch", num_rows="dynamic", disabled=["mark"],
+        column_config={"include": st.column_config.CheckboxColumn("Include", default=True), "mark": st.column_config.TextColumn("Mark"),
                        "date": "Date", "company": "Employer", "title": "Position", "location": "Location",
                        "channel": "Application type", "result": "Status / result", "link": st.column_config.TextColumn("Link")},
     )
     records = edited.to_dict("records") if hasattr(edited, "to_dict") else list(edited)
-    return [{**{column: str(record.get(column) or "") for column in agency.COLUMNS}, "include": record.get("include") is not False}
+    kinds = {label: kind for kind, label in marks.items()}
+    return [{**{column: str(record.get(column) or "") for column in agency.COLUMNS}, "include": record.get("include") is not False,
+             "mark": kinds.get(str(record.get("mark") or ""), "")}
             for record in records if any(str(record.get(column) or "").strip() for column in agency.COLUMNS)]
 
 
@@ -2121,12 +2125,16 @@ def agency_report_section(ctx, jobs: list[dict]) -> None:
         office = detail_cols[2].text_input("Recipient", value=saved.get("office", "Agentur für Arbeit"), key="agency_office",
                                            help="For example Agentur für Arbeit Berlin Mitte, Jobcenter, or the name of your advisor.")
         title = st.text_input("Report title", value=saved.get("title") or agency.TEXT[language]["title"], key=f"agency_title_{language}")
-        section_labels = {"overall": "Overall picture (all applications so far)", "figures": "Key figures (rates, per week)",
-                          "charts": "Charts (per month, outcomes, per week)", "summary": "Summary of the period",
+        section_labels = {"overall": "Overall picture (all applications so far)", "figures": "Key figures (rates, per week, ghosted, days to a reply)",
+                          "charts": "Charts (per month, outcomes, per week, sources, time to a reply)", "summary": "Summary of the period",
                           "applications": "Applications", "rejections": "Rejections", "interviews": "Interviews"}
         known = saved.get("known_sections") or ["overall", "summary", "applications", "rejections", "interviews"]
         chosen = saved.get("sections", agency.SECTIONS)
-        default_sections = [item for item in chosen if item in agency.SECTIONS] + [item for item in agency.SECTIONS if item not in known and item not in chosen]
+        if list(chosen) == ["overall", "figures", "charts", "summary", "applications", "rejections", "interviews"]:
+            chosen = list(agency.SECTIONS)  # the earlier default order: figures and charts now follow the summary
+        new = [item for item in agency.SECTIONS if item not in known and item not in chosen]
+        default_sections = ([item for item in agency.SECTIONS if item in chosen or item in new] if new  # new sections join in their place
+                            else [item for item in chosen if item in agency.SECTIONS])
         sections = st.multiselect("Sections, in this order", list(agency.SECTIONS), default=default_sections,
                                   format_func=section_labels.get, key="agency_sections",
                                   help="Sections you add later appear here by default; remove any you do not want.")
@@ -2171,7 +2179,8 @@ def agency_report_section(ctx, jobs: list[dict]) -> None:
     if drawn or figures:
         with st.expander("Preview the key figures and charts", expanded=False):
             if figures:
-                ui.stat_row([(label, value, note, "", "blue") for label, value, note in figures[2:6]])
+                for start in range(0, len(figures), 3):
+                    ui.stat_row([(label, value, note, "", "blue") for label, value, note in figures[start:start + 3]])
             for chart in drawn:
                 st.markdown(f"**{chart['title']}**")
                 st.image(chart["png"], width="stretch")

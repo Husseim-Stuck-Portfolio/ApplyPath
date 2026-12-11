@@ -21,6 +21,9 @@ from application_autopilot.deduplication import normalized_location, role_group_
 
 APPLIED = {"submitted_verified", "submission_unknown"}
 INTERVIEW_STATUSES = {"screening", "interview", "offer"}
+RECENT_DAYS = 30  # applications of the last 30 days get their own shade
+GHOST_DAYS = 30  # applied, still no reply after this many days: ghosted
+REPLY_BUCKETS = ((7, "< 1"), (14, "1–2"), (28, "2–4"), (56, "4–8"), (None, "> 8"))  # days, label in weeks
 
 TEXT = {
     "de": {
@@ -51,6 +54,11 @@ TEXT = {
         "f_since": "seit {start}", "f_response_note": "Absage, Gespräch oder Angebot", "f_interview_note": "inkl. Telefoninterviews",
         "chart_months": "Bewerbungen pro Monat (gesamte Suche)", "chart_outcomes": "Stand aller Bewerbungen",
         "chart_weeks": "Bewerbungen im Zeitraum pro Woche", "week": "KW",
+        "f_ghosted": "Ohne Rückmeldung", "f_ghosted_note": "seit über 30 Tagen", "f_reply_days": "Tage bis zur Rückmeldung",
+        "f_reply_note": "im Mittel (Median)", "f_interviews": "Gespräche gesamt", "f_interviews_note": "inkl. Telefoninterviews",
+        "chart_sources": "Bewerbungen nach Quelle", "chart_reply": "Zeit bis zur Rückmeldung (Wochen)", "other": "Sonstige",
+        "manual": "Direkt / manuell",
+        "legend_recent": "in den letzten 30 Tagen beworben", "legend_rejected": "Absage", "legend_ghosted": "seit über 30 Tagen keine Rückmeldung",
         "outcomes": {"open": "Keine Rückmeldung", "rejected": "Absage", "interview": "Gespräch / Interview", "offer": "Angebot",
                      "withdrawn": "Zurückgezogen / besetzt"},
         "months": ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"],
@@ -85,6 +93,11 @@ TEXT = {
         "f_since": "since {start}", "f_response_note": "rejection, interview or offer", "f_interview_note": "incl. phone screenings",
         "chart_months": "Applications per month (whole search)", "chart_outcomes": "Where all applications stand",
         "chart_weeks": "Applications in the period per week", "week": "Wk",
+        "f_ghosted": "Ghosted", "f_ghosted_note": "no reply for over 30 days", "f_reply_days": "Days to a reply",
+        "f_reply_note": "typical (median)", "f_interviews": "Interviews in total", "f_interviews_note": "incl. phone screenings",
+        "chart_sources": "Applications by source", "chart_reply": "Time to a reply (weeks)", "other": "Other",
+        "manual": "Direct / manual",
+        "legend_recent": "applied in the last 30 days", "legend_rejected": "rejected", "legend_ghosted": "no reply for over 30 days",
         "outcomes": {"open": "No reply yet", "rejected": "Rejected", "interview": "Interview", "offer": "Offer",
                      "withdrawn": "Withdrawn / filled"},
         "months": ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
@@ -94,8 +107,11 @@ TEXT = {
 }
 COLUMNS = ("date", "company", "title", "location", "channel", "result", "link")
 DEFAULT_COLUMNS = ("date", "company", "title", "location", "channel", "result")
-SECTIONS = ("overall", "figures", "charts", "summary", "applications", "rejections", "interviews")
-COLUMN_WEIGHTS = {"date": 1.25, "company": 2.0, "title": 2.6, "location": 1.2, "channel": 1.6, "result": 1.8, "link": 2.6}
+SECTIONS = ("overall", "summary", "figures", "charts", "applications", "rejections", "interviews")
+MARKS = ("recent", "rejected", "ghosted")
+MARK_FILLS = {"recent": "D6E6FA", "rejected": "F8D9D9"}  # light blue, light red; ghosted rows get a ghost
+GHOST = "\U0001F47B"
+COLUMN_WEIGHTS = {"date": 1.45, "company": 2.0, "title": 2.6, "location": 1.2, "channel": 1.6, "result": 1.8, "link": 2.6}
 
 
 # ---------------------------------------------------------------- CSV exports
@@ -273,8 +289,18 @@ def activity(jobs: list[dict], events: list[dict], ranges: list[tuple[date, date
         source = channels.get(int(job.get("id") or 0), "")
         return f"{text['online']} ({source})" if source and source.casefold() not in {"manual", "manual / imported"} else text["online"]
 
-    def row(job: dict, day: date, result_status: str) -> dict:
-        return {"include": True, "date": day.strftime("%d.%m.%Y") if language == "de" else day.isoformat(), "sort": day.isoformat(),
+    today = date.today()
+
+    def mark(job: dict, day: date, result_status: str) -> str:
+        if result_status == "rejected":
+            return "rejected"
+        if day > today - timedelta(days=RECENT_DAYS):
+            return "recent"
+        latest = max(applied.get(int(job.get("id") or 0), [day]))
+        return "ghosted" if result_status in APPLIED and latest <= today - timedelta(days=GHOST_DAYS) else ""
+
+    def row(job: dict, day: date, result_status: str, marked: bool = False) -> dict:
+        return {"include": True, "mark": mark(job, day, result_status) if marked else "", "date": day.strftime("%d.%m.%Y") if language == "de" else day.isoformat(), "sort": day.isoformat(),
                 "company": str(job.get("company") or ""), "title": str(job.get("title") or ""), "location": str(job.get("location") or ""),
                 "channel": channel(job), "result": text["results"].get(result_status, result_status), "link": str(job.get("url") or ""),
                 "job_id": int(job.get("id") or 0)}
@@ -282,7 +308,12 @@ def activity(jobs: list[dict], events: list[dict], ranges: list[tuple[date, date
     applications, rejections, interviews = [], [], []
     applied = _application_days(jobs)
     totals = {"applications": sum(len(days) for days in applied.values()), "rejections": 0, "interviews": 0, "offers": 0, "open": 0,
-              "withdrawn": 0, "responded": 0, "roles": 0, "current": {}, "companies": set(), "first": None}
+              "withdrawn": 0, "responded": 0, "roles": 0, "current": {}, "companies": set(), "first": None,
+              "ghosted": 0, "reply_days": [], "sources": {}}
+    for entry in unique_applications(jobs):
+        source = channels.get(int(entry["job"].get("id") or 0), "")
+        source = source if source and source.casefold() not in {"manual", "manual / imported"} else text["manual"]
+        totals["sources"][source] = totals["sources"].get(source, 0) + 1
     counted_roles: set[tuple] = set()
     for job in jobs:
         history = applied.get(int(job.get("id") or 0), [])
@@ -299,6 +330,11 @@ def activity(jobs: list[dict], events: list[dict], ranges: list[tuple[date, date
             totals["interviews"] += any(item in reached for item in INTERVIEW_STATUSES)
             totals["offers"] += "offer" in reached
             totals["withdrawn"] += status in {"not_interested", "closed"}
+            totals["ghosted"] += status in APPLIED and history[-1] <= date.today() - timedelta(days=GHOST_DAYS)
+            replies = [day for item, day in reached.items() if item in INTERVIEW_STATUSES or item == "rejected"]
+            if replies and min(replies) >= history[0]:
+                before = [day for day in history if day <= min(replies)]
+                totals["reply_days"].append((min(replies) - before[-1]).days)
             bucket = ("open" if status in APPLIED else "rejected" if status == "rejected" else "offer" if status == "offer"
                       else "interview" if status in INTERVIEW_STATUSES else "withdrawn" if status in {"not_interested", "closed"} else "")
             if bucket:
@@ -306,7 +342,7 @@ def activity(jobs: list[dict], events: list[dict], ranges: list[tuple[date, date
             totals["responded"] += status == "rejected" or any(item in reached for item in INTERVIEW_STATUSES)
         for day in history:
             if _within(day, ranges):
-                applications.append(row(job, day, status))
+                applications.append(row(job, day, status, marked=True))
         if status == "rejected" and _within(reached.get("rejected"), ranges):
             rejections.append(row(job, reached["rejected"], "rejected"))
         interview_days = sorted((day, item) for item, day in reached.items() if item in INTERVIEW_STATUSES and _within(day, ranges))
@@ -362,6 +398,8 @@ def figures(data: dict, options: dict | None = None) -> list[tuple[str, str, str
     span = data.get("span")
     period_note = f"{fmt(span[0])} – {fmt(span[1])}" if span else ""
     per_week = f"{overall['applications'] / weeks:.1f}"
+    reply_days = sorted(overall.get("reply_days") or [])
+    median = str(reply_days[len(reply_days) // 2]) if reply_days else "–"
     return [
         (text["f_applications"], str(overall["applications"]), text["f_since"].format(start=since) if since else ""),
         (text["f_period"], str(period), period_note),
@@ -369,6 +407,9 @@ def figures(data: dict, options: dict | None = None) -> list[tuple[str, str, str
         (text["f_per_week"], per_week.replace(".", ",") if options.get("language", "de") == "de" else per_week, ""),
         (text["f_response"], percent(overall.get("responded", 0)), text["f_response_note"]),
         (text["f_interview"], percent(overall["interviews"]), text["f_interview_note"]),
+        (text["f_ghosted"], str(overall.get("ghosted", 0)), text["f_ghosted_note"]),
+        (text["f_reply_days"], median, text["f_reply_note"]),
+        (text["f_interviews"], str(overall["interviews"]), text["f_interviews_note"]),
     ]
 
 
@@ -466,6 +507,20 @@ def outcome_chart_png(values: list[tuple[str, int]], width: int = 640) -> bytes 
     return _png(image)
 
 
+def _top(counts: dict[str, int], other: str, limit: int = 6) -> list[tuple[str, int]]:
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0].casefold()))
+    if len(ranked) > limit:
+        ranked = ranked[:limit - 1] + [(other, sum(count for _label, count in ranked[limit - 1:]))]
+    return ranked
+
+
+def _reply_buckets(days: list[int]) -> list[tuple[str, int]]:
+    counts = [0] * len(REPLY_BUCKETS)
+    for value in days:
+        counts[next(index for index, (limit, _label) in enumerate(REPLY_BUCKETS) if limit is None or value < limit)] += 1
+    return [(label, count) for (_limit, label), count in zip(REPLY_BUCKETS, counts)]
+
+
 def charts(data: dict, language: str = "de") -> list[dict]:
     """The report's charts: {"title", "png", "width", "height"} (size in points at full text width)."""
     text = TEXT[language]
@@ -476,6 +531,9 @@ def charts(data: dict, language: str = "de") -> list[dict]:
         (text["chart_outcomes"], outcome_chart_png([(text["outcomes"][key], current.get(key, 0))
                                                      for key in ("open", "rejected", "interview", "offer", "withdrawn")])),
         (text["chart_weeks"], bar_chart_png(data.get("trend", {}).get("weeks") or []) if len(data.get("trend", {}).get("weeks") or []) > 1 else None),
+        (text["chart_sources"], outcome_chart_png(_top(data["overall"].get("sources") or {}, text["other"]))),
+        (text["chart_reply"], bar_chart_png(_reply_buckets(data["overall"].get("reply_days") or []))
+         if data["overall"].get("reply_days") else None),
     ):
         if png:
             from PIL import Image
@@ -526,7 +584,10 @@ def build_content(data: dict, options: dict) -> dict:
             "key": key, "heading": f"{text[key]} ({len(rows)})",
             "paragraphs": [] if rows else [text["none"]],
             "table": {"headers": [text["columns"][column] for column in columns], "weights": [COLUMN_WEIGHTS[column] for column in columns],
-                      "rows": [[item.get(column, "") for column in columns] for item in rows]} if rows else None,
+                      "rows": [[item.get(column, "") for column in columns] for item in rows],
+                      "marks": [str(item.get("mark") or "") for item in rows],
+                      "legend": [(kind, text[f"legend_{kind}"]) for kind in MARKS if any(item.get("mark") == kind for item in rows)]}
+            if rows else None,
         })
     content["sections"].sort(key=lambda section: list(sections).index(section["key"]))  # in the order chosen
     notes = [line for line in str(options.get("note") or "").splitlines()]
@@ -553,14 +614,26 @@ def _docx_table(table: dict) -> str:
     border = "".join(f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="B8C4CE"/>' for side in ("top", "left", "bottom", "right", "insideH", "insideV"))
     grid = "".join(f'<w:gridCol w:w="{width}"/>' for width in widths)
 
-    def cell(value: object, width: int, header: bool) -> str:
-        shade = '<w:shd w:val="clear" w:color="auto" w:fill="E8EEF3"/>' if header else ""
+    def cell(value: object, width: int, header: bool, fill: str = "", ghost: bool = False) -> str:
+        fill = "E8EEF3" if header else fill
+        shade = f'<w:shd w:val="clear" w:color="auto" w:fill="{fill}"/>' if fill else ""
         return (f'<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/>{shade}</w:tcPr>'
-                f'<w:p><w:pPr><w:spacing w:after="0"/></w:pPr>{_docx_run(str(value), bold=header, size=9)}</w:p></w:tc>')
+                f'<w:p><w:pPr><w:spacing w:after="0"/></w:pPr>{_docx_run(str(value), bold=header, size=9)}'
+                f'{_docx_run(" " + GHOST, size=9) if ghost else ""}</w:p></w:tc>')
 
+    marks = table.get("marks") or [""] * len(table["rows"])
     rows = [f'<w:tr><w:trPr><w:tblHeader/></w:trPr>{"".join(cell(value, width, True) for value, width in zip(table["headers"], widths))}</w:tr>']
-    rows += [f'<w:tr>{"".join(cell(value, width, False) for value, width in zip(row, widths))}</w:tr>' for row in table["rows"]]
-    return (f'<w:tbl><w:tblPr><w:tblW w:w="9600" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders>{border}</w:tblBorders>'
+    rows += [f'<w:tr>{"".join(cell(value, width, False, MARK_FILLS.get(mark, ""), mark == "ghosted" and index == 0) for index, (value, width) in enumerate(zip(row, widths)))}</w:tr>'
+             for row, mark in zip(table["rows"], marks)]
+    legend = ""
+    if table.get("legend"):
+        parts = []
+        for kind, label in table["legend"]:
+            swatch = (f'<w:r><w:rPr><w:sz w:val="16"/><w:shd w:val="clear" w:color="auto" w:fill="{MARK_FILLS[kind]}"/></w:rPr><w:t xml:space="preserve">      </w:t></w:r>'
+                      if kind in MARK_FILLS else _docx_run(GHOST, size=8))
+            parts.append(swatch + _docx_run(f" {label}     ", size=8, color="52606D"))
+        legend = f'<w:p><w:pPr><w:spacing w:after="60"/></w:pPr>{"".join(parts)}</w:p>'
+    return (legend + f'<w:tbl><w:tblPr><w:tblW w:w="9600" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders>{border}</w:tblBorders>'
             f'<w:tblCellMar><w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr>'
             f'<w:tblGrid>{grid}</w:tblGrid>{"".join(rows)}</w:tbl>{_docx_paragraph(after=160)}')
 
@@ -715,8 +788,11 @@ class _PdfPages:
     def text(self, x: float, y: float, value: str, size: float, bold: bool = False, gray: float = 0.0) -> None:
         self.pages[-1].append(f"{gray:.2f} g BT /{'F2' if bold else 'F1'} {size:.1f} Tf {x:.2f} {y:.2f} Td ({_pdf_text(value)}) Tj ET")
 
-    def rect(self, x: float, y: float, w: float, h: float, fill: float | None = None) -> None:
-        if fill is not None:
+    def rect(self, x: float, y: float, w: float, h: float, fill: float | str | None = None) -> None:
+        if isinstance(fill, str):  # hex colour
+            red, green, blue = (int(fill[index:index + 2], 16) / 255 for index in (0, 2, 4))
+            self.pages[-1].append(f"{red:.3f} {green:.3f} {blue:.3f} rg {x:.2f} {y:.2f} {w:.2f} {h:.2f} re f")
+        elif fill is not None:
             self.pages[-1].append(f"{fill:.2f} g {x:.2f} {y:.2f} {w:.2f} {h:.2f} re f")
         self.pages[-1].append(f"0.72 G 0.5 w {x:.2f} {y:.2f} {w:.2f} {h:.2f} re S")
 
@@ -765,29 +841,56 @@ class _PdfPages:
         self.pages[-1].append(f"q {width:.2f} 0 0 {height:.2f} {MARGIN:.2f} {self.y - height:.2f} cm /Im{len(self.images)} Do Q")
         self.y -= height + 12
 
+    def ghost(self, x: float, y: float, size: float = 8.0) -> None:
+        """A small ghost (no reply): round head, wavy hem, two eyes. (x, y) is its bottom-left corner."""
+        s = size
+        hem = " ".join(f"{x + s * (1 - step / 6):.2f} {y + (s * 0.16 if step % 2 else 0):.2f} l" for step in range(1, 7))
+        self.pages[-1].append(f"0.42 g {x:.2f} {y:.2f} m {x:.2f} {y + s * 0.6:.2f} l "
+                              f"{x:.2f} {y + s * 1.27:.2f} {x + s:.2f} {y + s * 1.27:.2f} {x + s:.2f} {y + s * 0.6:.2f} c "
+                              f"{x + s:.2f} {y:.2f} l {hem} h f")
+        for eye in (0.3, 0.58):
+            self.pages[-1].append(f"1 g {x + s * eye:.2f} {y + s * 0.58:.2f} {s * 0.13:.2f} {s * 0.2:.2f} re f")
+
+    def legend(self, items: list[tuple[str, str]]) -> None:
+        self.ensure(14)
+        x, size = MARGIN, 7.5
+        self.y -= 10
+        for kind, label in items:
+            if kind in MARK_FILLS:
+                self.rect(x, self.y - 1, 14, 8, MARK_FILLS[kind])
+            else:
+                self.ghost(x + 3, self.y - 1, 8)
+            self.text(x + 18, self.y, label, size, gray=0.32)
+            x += 18 + _width(label, size) + 16
+        self.y -= 6
+
     def table(self, table: dict) -> None:
         total = sum(table["weights"]) or 1
         widths = [(PAGE_W - 2 * MARGIN) * weight / total for weight in table["weights"]]
         size, pad = 8.5, 3.5
+        if table.get("legend"):
+            self.legend(table["legend"])
 
-        def draw_row(values: list, header: bool) -> None:
+        def draw_row(values: list, header: bool, mark: str = "") -> None:
             cells = [_wrap(str(value), size, width - 2 * pad, header) for value, width in zip(values, widths)]
             height = max(len(lines) for lines in cells) * size * 1.3 + 2 * pad
             if self.ensure(height) and not header:
                 draw_row(table["headers"], True)
             x = MARGIN
-            for lines, width in zip(cells, widths):
-                self.rect(x, self.y - height, width, height, 0.91 if header else None)
+            for index, (lines, width) in enumerate(zip(cells, widths)):
+                self.rect(x, self.y - height, width, height, 0.91 if header else MARK_FILLS.get(mark))
                 line_y = self.y - pad - size
                 for line in lines:
                     self.text(x + pad, line_y, line, size, header)
                     line_y -= size * 1.3
+                if mark == "ghosted" and index == 0:
+                    self.ghost(x + width - pad - 8, self.y - pad - size - 0.5, 8)
                 x += width
             self.y -= height
 
         draw_row(table["headers"], True)
-        for row in table["rows"]:
-            draw_row(row, False)
+        for row, mark in zip(table["rows"], table.get("marks") or [""] * len(table["rows"])):
+            draw_row(row, False, mark)
         self.y -= 12
 
 
@@ -800,7 +903,8 @@ def to_pdf(content: dict) -> bytes:
         pages.paragraph(f"{label}: {value}", 10, after=0)
     pages.y -= 12
     for section in content["sections"]:
-        pages.ensure(60)
+        first_chart = (section.get("charts") or [{}])[0]
+        pages.ensure(60 + min(first_chart.get("height", 0) * min(1.0, (PAGE_W - 2 * MARGIN) / max(first_chart.get("width", 1), 1)), 400))
         pages.paragraph(section["heading"], 13, True, after=4)
         for line in section["paragraphs"]:
             pages.paragraph(line, 10, after=2)

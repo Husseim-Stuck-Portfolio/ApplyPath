@@ -126,6 +126,35 @@ class AgencyReportTests(unittest.TestCase):
             self.assertIn("Response rate", archive.read("word/document.xml").decode())
         self.assertIn(b"/Subtype /Image", agency.to_pdf(content))
 
+    def test_recent_rejected_and_ghosted_applications_are_marked(self):
+        jobs = self.jobs + [job(6, "submitted_verified", 45)]  # applied 45 days ago, no reply: ghosted
+        data = agency.activity(jobs, [], [agency.last_days(60, TODAY)])
+        marks = {row["job_id"]: row["mark"] for row in data["applications"]}
+        self.assertEqual(marks, {1: "recent", 2: "rejected", 3: "recent", 6: "ghosted"})
+        self.assertEqual(data["overall"]["ghosted"], 1)
+        content = agency.build_content(data, {"language": "en", "sections": ["applications"]})
+        table = content["sections"][0]["table"]
+        self.assertEqual([kind for kind, _label in table["legend"]], ["recent", "rejected", "ghosted"])
+        with zipfile.ZipFile(io.BytesIO(agency.to_docx(content))) as archive:
+            document = archive.read("word/document.xml").decode()
+        self.assertIn(agency.MARK_FILLS["recent"], document)
+        self.assertIn(agency.MARK_FILLS["rejected"], document)
+        self.assertIn(agency.GHOST, document)
+        self.assertGreater(len(agency.to_pdf(content)), 1000)
+
+    def test_more_figures_and_charts(self):
+        events = [{"job_id": 2, "status": "rejected", "changed_at": (TODAY - timedelta(days=3)).isoformat()}]
+        data = agency.activity(self.jobs, events, [agency.last_days(30, TODAY)], channels={1: "LinkedIn", 2: "manual"}, language="en")
+        self.assertEqual(data["overall"]["reply_days"][0], 7)  # applied 10 days ago, rejected 3 days ago
+        self.assertEqual(data["overall"]["sources"]["LinkedIn"], 1)
+        labels = [label for label, _value, _note in agency.figures(data, {"language": "en"})]
+        self.assertEqual(len(labels), 9)
+        self.assertIn("Days to a reply", labels)
+        titles = [chart["title"] for chart in agency.charts(data, "en")]
+        self.assertIn("Applications by source", titles)
+        self.assertIn("Time to a reply (weeks)", titles)
+        self.assertEqual(agency.SECTIONS[:4], ("overall", "summary", "figures", "charts"))  # stats follow the summary
+
     def test_positions_csv(self):
         rows = list(csv.reader(io.StringIO(agency.positions_csv(self.jobs, applied_only=True).decode("utf-8-sig")), delimiter=";"))
         self.assertEqual(rows[0], list(agency.POSITION_FIELDS))
