@@ -9,6 +9,7 @@ Notable project changes are recorded here. Each version is published as a GitHub
 - **Added** a dated history of status changes, so reports show when a rejection or interview happened.
 - **Added** the number of interviews you had, set on every role card (🎤 Interview). Every interview round now counts in Reports & salary and in the report, with a chart of interviews per month on the page and in the report.
 - **Fixed** starting an application for a role whose CV and letter you approved straight from Discover: approving them now shortlists the role and marks it ready, instead of failing with "Move this role to Shortlist or Prepare". A role approved earlier, or set to "Saved in RxResume" by a Reactive Resume sync, is shortlisted when its application starts.
+- **Fixed** sharing questions with the community stopping with "A selected question is blank or too short": blank or too-short questions are no longer offered for sharing, and any that slip into a selection are left out.
 
 ## 0.2.4 — 2026-12-09
 
