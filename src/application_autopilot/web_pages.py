@@ -557,7 +557,7 @@ PAGE_GUIDE = {
     "Follow-ups": "Follow-up drafts for silent applications, thank-you notes and the interview calendar.",
     "Interview prep": "Likely questions for each role, matched to your STAR stories.",
     "Applications & insights": "What happened to your applications, including your Reactive Resume tracker.",
-    "Reports & salary": "Charts of your search and salary benchmarks to compare offers.",
+    "Reports & salary": "Charts of your search, a report for the Agentur für Arbeit, CSV exports and salary benchmarks.",
     "Skill intelligence": "Which skills postings ask for most, and where your CV has gaps.",
     "Positioning": "Your two career angles (primary and adjacent): target titles, base CV and how each role is pitched.",
     "Candidate profile": "The CV facts and skills Hirondesk uses to match you to roles. Check them once.",
@@ -1923,7 +1923,11 @@ def reports_and_salary(ctx, jobs: list[dict]) -> None:
         "Numbers you can share and negotiate with",
         "Export an offline HTML dashboard of your search, and benchmark salaries with data you are allowed to use. Nothing here leaves your computer unless you share the file.",
     )
-    report_tab, salary_tab = st.tabs(["📊 Offline HTML report", "💶 Salary benchmarks"])
+    report_tab, agency_tab, csv_tab, salary_tab = st.tabs(["📊 Offline HTML report", "🏛️ Report for the Agentur für Arbeit", "📤 CSV export", "💶 Salary benchmarks"])
+    with agency_tab:
+        agency_report_section(ctx, jobs)
+    with csv_tab:
+        csv_export_section(ctx, jobs)
     with report_tab:
         metrics = report_metrics(jobs)
         ui.stat_row([
@@ -1993,6 +1997,201 @@ def reports_and_salary(ctx, jobs: list[dict]) -> None:
                         ])
                         st.dataframe([{k: row.get(k) for k in ("title", "city", "company", "min", "median", "max", "currency", "year", "source", "similarity")} for row in result["matches"]], hide_index=True, width="stretch")
                     st.caption("Benchmarks inform your own decision; salary answers still require your explicit approval in the Answer library.")
+
+
+# ---------------------------------------------------------------- Agentur für Arbeit report and CSV export
+def _report_sources() -> tuple[dict[int, str], list[dict]]:
+    """Channels (first source of each role) and the dated status history."""
+    from application_autopilot.db import list_status_events
+
+    connection = connect()
+    try:
+        return job_channels(connection), [dict(row) for row in list_status_events(connection)]
+    finally:
+        connection.close()
+
+
+def csv_export_section(ctx, jobs: list[dict]) -> None:
+    from application_autopilot import agency_report as agency
+
+    st.markdown("#### Export every record as CSV")
+    st.caption("Opens in Excel, Numbers or Google Sheets. The files are only downloaded: nothing is sent anywhere.")
+    delimiter_label = st.radio("Separator", ["Semicolon ; (Excel in German)", "Comma , (international)"], horizontal=True, key="csv_export_delimiter")
+    delimiter = ";" if delimiter_label.startswith("Semicolon") else ","
+    channels, _events = _report_sources()
+    applications = len(agency.unique_applications(jobs))
+    stamp = date.today().isoformat()
+    with st.container(border=True):
+        st.markdown("**Positions only**")
+        st.caption("A short table of the positions and their key facts: title, employer, location, workplace and employment type, "
+                   "status, last application date and link. No descriptions or internal fields.")
+        applied_only = st.toggle("Only positions I applied to", value=True, key="csv_export_positions_applied")
+        positions = agency.positions_csv(jobs, status_labels=ctx.status_labels, applied_only=applied_only, delimiter=delimiter)
+        count = positions.decode("utf-8-sig").count("\n") - 1
+        st.download_button(f"Download positions (CSV) · {count} row(s)", positions, file_name=f"hirondesk-positions-{stamp}.csv",
+                           mime="text/csv", type="primary", width="stretch", key="csv_export_positions")
+    left, right = st.columns(2, gap="large")
+    with left:
+        with st.container(border=True):
+            st.markdown(f"**All roles · {len(jobs)} row(s)**")
+            st.caption("One row per saved role with every field: status, dates, source, application dates, link and description.")
+            st.download_button("Download all roles (CSV)", agency.jobs_csv(jobs, channels=channels, status_labels=ctx.status_labels, delimiter=delimiter),
+                               file_name=f"hirondesk-roles-{stamp}.csv", mime="text/csv", width="stretch", key="csv_export_roles")
+    with right:
+        with st.container(border=True):
+            st.markdown(f"**All applications · {applications} row(s)**")
+            st.caption("One row per application, with the date, employer, role, current status and evidence. "
+                       "An application recorded twice (imported and marked by hand) or listed under a role saved twice counts once.")
+            st.download_button("Download all applications (CSV)", agency.applications_csv(jobs, status_labels=ctx.status_labels, delimiter=delimiter),
+                               file_name=f"hirondesk-applications-{stamp}.csv", mime="text/csv", width="stretch", key="csv_export_applications")
+
+
+AGENCY_SETTINGS = "agency_report_settings.json"
+
+
+def _agency_editor(rows: list[dict], key: str, label: str) -> list[dict]:
+    """Review rows before they go into the report: untick to leave one out, or correct any text."""
+    from application_autopilot import agency_report as agency
+
+    if not rows:
+        st.caption(f"{label}: none in this period.")
+        return []
+    base = [{"include": True, **{column: row.get(column, "") for column in agency.COLUMNS}} for row in rows]
+    edited = st.data_editor(
+        base, key=key, hide_index=True, width="stretch", num_rows="dynamic",
+        column_config={"include": st.column_config.CheckboxColumn("Include", default=True),
+                       "date": "Date", "company": "Employer", "title": "Position", "location": "Location",
+                       "channel": "Application type", "result": "Status / result", "link": st.column_config.TextColumn("Link")},
+    )
+    records = edited.to_dict("records") if hasattr(edited, "to_dict") else list(edited)
+    return [{**{column: str(record.get(column) or "") for column in agency.COLUMNS}, "include": record.get("include") is not False}
+            for record in records if any(str(record.get(column) or "").strip() for column in agency.COLUMNS)]
+
+
+def agency_report_section(ctx, jobs: list[dict]) -> None:
+    from application_autopilot import agency_report as agency
+    from application_autopilot.private_store import load_json, save_json
+
+    st.markdown("#### Report your job search to the Agentur für Arbeit")
+    st.caption("A proof of your own efforts (Nachweis der Eigenbemühungen): it starts with the overall picture of all your applications, "
+               "then lists the applications, rejections and interviews of the period you choose. Review and adjust everything, then "
+               "download it as PDF or Word. Nothing is sent: you hand in or upload the file yourself.")
+    data_dir = database_path().parent
+    saved = dict(load_json(AGENCY_SETTINGS, {}, data_dir) or {})
+    profile = load_application_profile(data_dir)
+    default_name = saved.get("name") or str(profile.get("full_name") or " ".join(filter(None, [profile.get("first_name"), profile.get("last_name")])) or "")
+
+    with st.container(border=True):
+        st.markdown("**1 · Period**")
+        language = st.radio("Report language", ["de", "en"], format_func={"de": "Deutsch", "en": "English"}.get, horizontal=True,
+                            index=0 if saved.get("language", "de") == "de" else 1, key="agency_language")
+        mode = st.radio("Which time", ["days", "months", "dates"], horizontal=True, key="agency_mode",
+                        format_func={"days": "Last days", "months": "Whole months", "dates": "From / to"}.get)
+        today = date.today()
+        if mode == "days":
+            days = int(st.number_input("Number of days", min_value=1, max_value=730, value=int(saved.get("days") or 30), step=1, key="agency_days"))
+            ranges = [agency.last_days(days, today)]
+            label = agency.period_label(ranges, language, days=days)
+        elif mode == "months":
+            month_keys = []
+            year, month = today.year, today.month
+            for _ in range(24):
+                month_keys.append(f"{year:04d}-{month:02d}")
+                year, month = (year, month - 1) if month > 1 else (year - 1, 12)
+            names = agency.TEXT[language]["months"]
+            months = st.multiselect("Months to include", month_keys, default=month_keys[:1], key="agency_months",
+                                    format_func=lambda key: f"{names[int(key[5:7]) - 1]} {key[:4]}")
+            ranges = [agency.month_range(key) for key in sorted(months)]
+            label = agency.period_label(ranges, language, months=months)
+        else:
+            picked = st.date_input("From and to", value=(today - timedelta(days=29), today), max_value=today, key="agency_dates", format="DD.MM.YYYY")
+            start, end = (picked if isinstance(picked, (tuple, list)) and len(picked) == 2 else (picked[0], picked[0]) if isinstance(picked, (tuple, list)) and picked else (today, today))
+            ranges = [(start, end)]
+            label = agency.period_label(ranges, language)
+        if not ranges:
+            st.info("Choose at least one month.")
+            return
+        st.caption(f"Period: {label}")
+
+    with st.container(border=True):
+        st.markdown("**2 · Your details and layout**")
+        detail_cols = st.columns(3)
+        name = detail_cols[0].text_input("Name", value=default_name, key="agency_name")
+        customer_number = detail_cols[1].text_input("Customer number (Kundennummer / BG-Nummer)", value=saved.get("customer_number", ""), key="agency_customer")
+        office = detail_cols[2].text_input("Recipient", value=saved.get("office", "Agentur für Arbeit"), key="agency_office",
+                                           help="For example Agentur für Arbeit Berlin Mitte, Jobcenter, or the name of your advisor.")
+        title = st.text_input("Report title", value=saved.get("title") or agency.TEXT[language]["title"], key=f"agency_title_{language}")
+        section_labels = {"overall": "Overall picture (all applications so far)", "figures": "Key figures (rates, per week)",
+                          "charts": "Charts (per month, outcomes, per week)", "summary": "Summary of the period",
+                          "applications": "Applications", "rejections": "Rejections", "interviews": "Interviews"}
+        known = saved.get("known_sections") or ["overall", "summary", "applications", "rejections", "interviews"]
+        chosen = saved.get("sections", agency.SECTIONS)
+        default_sections = [item for item in chosen if item in agency.SECTIONS] + [item for item in agency.SECTIONS if item not in known and item not in chosen]
+        sections = st.multiselect("Sections, in this order", list(agency.SECTIONS), default=default_sections,
+                                  format_func=section_labels.get, key="agency_sections",
+                                  help="Sections you add later appear here by default; remove any you do not want.")
+        column_labels = {"date": "Date", "company": "Employer", "title": "Position", "location": "Location",
+                         "channel": "Application type", "result": "Status / result", "link": "Link to the posting"}
+        columns = st.multiselect("Columns in the tables", list(agency.COLUMNS), default=[item for item in saved.get("columns", agency.DEFAULT_COLUMNS) if item in agency.COLUMNS],
+                                 format_func=column_labels.get, key="agency_columns")
+        note = st.text_area("Notes at the end (optional)", value=saved.get("note", ""), key="agency_note",
+                            placeholder="For example: job fair visit, course, applications by post that are not in Hirondesk")
+        signature = st.checkbox("Add a line for place, date and signature", value=bool(saved.get("signature", True)), key="agency_signature")
+
+    channels, events = _report_sources()
+    data = agency.activity(jobs, events, ranges, channels=channels, language=language)
+    overall = data["overall"]
+    ui.stat_row([
+        ("Applications (all time)", overall["applications"], f"{overall['companies']} employer(s)", "📨", "blue"),
+        ("Applications in period", len(data["applications"]), label, "🗓️", "teal"),
+        ("Rejections in period", len(data["rejections"]), "", "✉️", "violet"),
+        ("Interviews in period", len(data["interviews"]), "incl. phone interviews", "🎤", "green"),
+    ])
+
+    with st.container(border=True):
+        st.markdown("**3 · Review the entries**")
+        st.caption("Untick a row to leave it out, correct any text, or add a row at the bottom (for example an application sent by post).")
+        period_key = f"{language}-{'|'.join(f'{start}:{end}' for start, end in ranges)}"
+        digest = zlib.crc32(period_key.encode())
+        review = {}
+        for key, heading in (("applications", "Applications"), ("rejections", "Rejections"), ("interviews", "Interviews")):
+            if key in sections:
+                st.markdown(f"**{heading} · {len(data[key])}**")
+                review[key] = _agency_editor(data[key], f"agency_rows_{key}_{digest}", heading)
+            else:
+                review[key] = []
+        st.caption("Rejections and interviews show the date they were recorded in Hirondesk; correct it here if the real date differs.")
+
+    options = {"language": language, "name": name.strip(), "customer_number": customer_number.strip(), "office": office.strip(),
+               "period_label": label, "title": title.strip(), "sections": sections, "columns": columns or list(agency.DEFAULT_COLUMNS),
+               "note": note, "signature": signature}
+    content = agency.build_content({**data, **review}, options)
+    drawn = [chart for section in content["sections"] for chart in section.get("charts") or []]
+    figures = next((section["figures"] for section in content["sections"] if section.get("figures")), [])
+    if drawn or figures:
+        with st.expander("Preview the key figures and charts", expanded=False):
+            if figures:
+                ui.stat_row([(label, value, note, "", "blue") for label, value, note in figures[2:6]])
+            for chart in drawn:
+                st.markdown(f"**{chart['title']}**")
+                st.image(chart["png"], width="stretch")
+    to_save = {"language": language, "name": options["name"], "customer_number": options["customer_number"], "office": options["office"],
+               "title": options["title"] if options["title"] != agency.TEXT[language]["title"] else "", "sections": sections,
+               "columns": options["columns"], "note": note, "signature": signature, "days": st.session_state.get("agency_days", saved.get("days", 30)),
+               "known_sections": list(agency.SECTIONS)}
+    if to_save != {key: saved.get(key) for key in to_save}:
+        save_json(AGENCY_SETTINGS, to_save, data_dir)  # remembered for the next report
+    stamp = date.today().isoformat()
+    base_name = ("nachweis-eigenbemuehungen" if language == "de" else "job-search-report") + f"-{stamp}"
+    pdf_col, docx_col, csv_col = st.columns(3)
+    csv_col.download_button("Download positions (CSV)", agency.rows_csv(review.get("applications") or [], options["columns"], language=language),
+                            file_name=f"{base_name}-positions.csv", mime="text/csv", width="stretch", key="agency_positions_csv",
+                            help="The applications of the period as a table, with the columns chosen above and the rows you kept.")
+    pdf_col.download_button("Download PDF", agency.to_pdf(content), file_name=f"{base_name}.pdf", mime="application/pdf",
+                            type="primary", width="stretch", key="agency_pdf")
+    docx_col.download_button("Download Word (.docx)", agency.to_docx(content), file_name=f"{base_name}.docx",
+                             mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", width="stretch", key="agency_docx")
+    st.caption("The Word file can be edited further before you hand it in. Your name, customer number and layout are remembered on this computer.")
 
 
 # ---------------------------------------------------------------- Application desk add-ons
