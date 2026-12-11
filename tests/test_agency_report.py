@@ -155,6 +155,31 @@ class AgencyReportTests(unittest.TestCase):
         self.assertIn("Time to a reply (weeks)", titles)
         self.assertEqual(agency.SECTIONS[:4], ("overall", "summary", "figures", "charts"))  # stats follow the summary
 
+    def test_interviews_recorded_on_the_card_count_every_round(self):
+        def on(days):
+            return (TODAY - timedelta(days=days)).isoformat()
+        rounds = {3: [{"id": "a", "date": on(25), "done": True}, {"id": "b", "date": on(12), "done": True},
+                      {"id": "c", "date": "", "done": True}, {"id": "d", "date": (TODAY + timedelta(days=5)).isoformat()}],
+                  1: [{"id": "e", "date": on(2), "done": True}]}
+        data = agency.activity(self.jobs, [], [agency.last_days(30, TODAY)], language="en", rounds=rounds)
+        self.assertEqual(data["overall"]["interviews_held"], 4)  # 3 had for role 3 (the coming one is not counted), 1 for role 1
+        self.assertEqual(data["overall"]["interviews"], 2)  # roles with an interview
+        self.assertEqual(sorted(row["result"] for row in data["interviews"]),
+                         ["Interview", "Interview (round 1)", "Interview (round 2)"])
+        self.assertEqual(sum(count for _label, count in data["trend"]["interviews"]), 3)  # the undated round has no month
+        labels = dict((label, value) for label, value, _note in agency.figures(data, {"language": "en"}))
+        self.assertEqual(labels["Interviews in total"], "4")
+        self.assertIn("Interviews per month", [chart["title"] for chart in agency.charts(data, "en")])
+
+    def test_interviews_had_count_on_the_card(self):
+        from application_autopilot import role_marks
+
+        with tempfile.TemporaryDirectory() as directory:
+            described = role_marks.add_interview(7, on=TODAY.isoformat(), stage="Final", done=True, directory=directory)
+            self.assertEqual(role_marks.set_interviews_had(7, 3, on=TODAY.isoformat(), directory=directory), 3)
+            self.assertEqual(role_marks.set_interviews_had(7, 0, directory=directory), 1)  # the described round stays
+            self.assertEqual([item["id"] for item in role_marks.interviews_for(7, directory=directory)], [described["id"]])
+
     def test_positions_csv(self):
         rows = list(csv.reader(io.StringIO(agency.positions_csv(self.jobs, applied_only=True).decode("utf-8-sig")), delimiter=";"))
         self.assertEqual(rows[0], list(agency.POSITION_FIELDS))

@@ -35,7 +35,7 @@ TEXT = {
         "summary": "Zusammenfassung des Zeitraums",
         "applications": "Bewerbungen im Zeitraum", "rejections": "Absagen im Zeitraum", "interviews": "Vorstellungsgespräche im Zeitraum",
         "metric": "Kennzahl", "count": "Anzahl",
-        "m_applications": "Bewerbungen", "m_rejections": "Absagen", "m_interviews": "Vorstellungsgespräche / Interviews",
+        "m_applications": "Bewerbungen", "m_rejections": "Absagen", "m_interviews": "Vorstellungsgespräche / Interviews", "m_interview_roles": "Stellen mit Vorstellungsgespräch",
         "m_offers": "Angebote", "m_open": "Offen (noch keine Rückmeldung)", "m_companies": "Verschiedene Arbeitgeber",
         "none": "Keine Einträge in diesem Zeitraum.",
         "note": "Anmerkungen",
@@ -55,8 +55,9 @@ TEXT = {
         "chart_months": "Bewerbungen pro Monat (gesamte Suche)", "chart_outcomes": "Stand aller Bewerbungen",
         "chart_weeks": "Bewerbungen im Zeitraum pro Woche", "week": "KW",
         "f_ghosted": "Ohne Rückmeldung", "f_ghosted_note": "seit über 30 Tagen", "f_reply_days": "Tage bis zur Rückmeldung",
-        "f_reply_note": "im Mittel (Median)", "f_interviews": "Gespräche gesamt", "f_interviews_note": "inkl. Telefoninterviews",
-        "chart_sources": "Bewerbungen nach Quelle", "chart_reply": "Zeit bis zur Rückmeldung (Wochen)", "other": "Sonstige",
+        "f_reply_note": "im Mittel (Median)", "f_interviews": "Gespräche gesamt", "f_interviews_note": "alle Runden, inkl. Telefoninterviews",
+        "chart_sources": "Bewerbungen nach Quelle", "chart_interviews": "Vorstellungsgespräche pro Monat", "round": "Runde {number}",
+        "m_interviews_held": "Vorstellungsgespräche geführt", "chart_reply": "Zeit bis zur Rückmeldung (Wochen)", "other": "Sonstige",
         "manual": "Direkt / manuell",
         "legend_recent": "in den letzten 30 Tagen beworben", "legend_rejected": "Absage", "legend_ghosted": "seit über 30 Tagen keine Rückmeldung",
         "outcomes": {"open": "Keine Rückmeldung", "rejected": "Absage", "interview": "Gespräch / Interview", "offer": "Angebot",
@@ -74,7 +75,7 @@ TEXT = {
         "summary": "Summary of the period",
         "applications": "Applications in the period", "rejections": "Rejections in the period", "interviews": "Interviews in the period",
         "metric": "Metric", "count": "Count",
-        "m_applications": "Applications", "m_rejections": "Rejections", "m_interviews": "Interviews (incl. phone screenings)",
+        "m_applications": "Applications", "m_rejections": "Rejections", "m_interviews": "Interviews (incl. phone screenings)", "m_interview_roles": "Roles with an interview",
         "m_offers": "Offers", "m_open": "Open (no reply yet)", "m_companies": "Different employers",
         "none": "No entries in this period.",
         "note": "Notes",
@@ -94,8 +95,9 @@ TEXT = {
         "chart_months": "Applications per month (whole search)", "chart_outcomes": "Where all applications stand",
         "chart_weeks": "Applications in the period per week", "week": "Wk",
         "f_ghosted": "Ghosted", "f_ghosted_note": "no reply for over 30 days", "f_reply_days": "Days to a reply",
-        "f_reply_note": "typical (median)", "f_interviews": "Interviews in total", "f_interviews_note": "incl. phone screenings",
-        "chart_sources": "Applications by source", "chart_reply": "Time to a reply (weeks)", "other": "Other",
+        "f_reply_note": "typical (median)", "f_interviews": "Interviews in total", "f_interviews_note": "every round, incl. phone screenings",
+        "chart_sources": "Applications by source", "chart_interviews": "Interviews per month", "round": "round {number}",
+        "m_interviews_held": "Interviews held", "chart_reply": "Time to a reply (weeks)", "other": "Other",
         "manual": "Direct / manual",
         "legend_recent": "applied in the last 30 days", "legend_rejected": "rejected", "legend_ghosted": "no reply for over 30 days",
         "outcomes": {"open": "No reply yet", "rejected": "Rejected", "interview": "Interview", "offer": "Offer",
@@ -280,10 +282,22 @@ def status_dates(job: dict, events: list[dict]) -> dict[str, date]:
     return reached
 
 
+def held_interviews(job: dict, rounds: list[dict], reached: dict[str, date], today: date | None = None) -> list[tuple[date | None, str]]:
+    """The interviews a role had, as (date or None, status): the rounds recorded on the role card that took place, else one
+    interview on the day the role first reached a screening, interview or offer stage."""
+    today = today or date.today()
+    held = [item for item in rounds if item.get("done") or item.get("outcome") or ((_day(item.get("date")) or today + timedelta(days=1)) <= today)]
+    if held:
+        return [(_day(item.get("date")), "interview") for item in held]
+    stages = sorted((day, item) for item, day in reached.items() if item in INTERVIEW_STATUSES)
+    return [stages[0]] if stages else []
+
+
 def activity(jobs: list[dict], events: list[dict], ranges: list[tuple[date, date]], *, channels: dict[int, str] | None = None,
-             language: str = "de") -> dict:
-    """Rows for the report: applications, rejections and interviews in the period, plus overall totals."""
-    text, channels = TEXT[language], channels or {}
+             language: str = "de", rounds: dict[int, list[dict]] | None = None) -> dict:
+    """Rows for the report: applications, rejections and interviews in the period, plus overall totals.
+    ``rounds`` are the interview rounds recorded on the role cards (role_marks), by job id."""
+    text, channels, rounds = TEXT[language], channels or {}, rounds or {}
 
     def channel(job: dict) -> str:
         source = channels.get(int(job.get("id") or 0), "")
@@ -309,17 +323,30 @@ def activity(jobs: list[dict], events: list[dict], ranges: list[tuple[date, date
     applied = _application_days(jobs)
     totals = {"applications": sum(len(days) for days in applied.values()), "rejections": 0, "interviews": 0, "offers": 0, "open": 0,
               "withdrawn": 0, "responded": 0, "roles": 0, "current": {}, "companies": set(), "first": None,
-              "ghosted": 0, "reply_days": [], "sources": {}}
+              "ghosted": 0, "reply_days": [], "sources": {}, "interviews_held": 0, "interview_dates": []}
     for entry in unique_applications(jobs):
         source = channels.get(int(entry["job"].get("id") or 0), "")
         source = source if source and source.casefold() not in {"manual", "manual / imported"} else text["manual"]
         totals["sources"][source] = totals["sources"].get(source, 0) + 1
     counted_roles: set[tuple] = set()
+    interviewed_roles: set[tuple] = set()
     for job in jobs:
         history = applied.get(int(job.get("id") or 0), [])
         reached = status_dates(job, events)
         status = str(job.get("status") or "")
         role = (role_group_key(job), normalized_location(str(job.get("location") or "")))
+        had = held_interviews(job, rounds.get(int(job.get("id") or 0), []), reached)
+        if had and role not in interviewed_roles:  # every interview once, also for a role saved twice
+            interviewed_roles.add(role)
+            totals["interviews_held"] += len(had)
+            totals["interview_dates"] += [day for day, _item in had if day]
+            numbered = len(had) > 1
+            for number, (day, item) in enumerate(had, start=1):
+                if _within(day, ranges):
+                    entry = row(job, day, item)
+                    if numbered:
+                        entry["result"] += f" ({text['round'].format(number=number)})"
+                    interviews.append(entry)
         if history and role not in counted_roles:  # a role saved twice counts once in the outcomes
             counted_roles.add(role)
             totals["roles"] += 1
@@ -327,7 +354,7 @@ def activity(jobs: list[dict], events: list[dict], ranges: list[tuple[date, date
             totals["first"] = min(filter(None, [totals["first"], history[0]]))
             totals["open"] += status in APPLIED
             totals["rejections"] += status == "rejected"
-            totals["interviews"] += any(item in reached for item in INTERVIEW_STATUSES)
+            totals["interviews"] += bool(had)
             totals["offers"] += "offer" in reached
             totals["withdrawn"] += status in {"not_interested", "closed"}
             totals["ghosted"] += status in APPLIED and history[-1] <= date.today() - timedelta(days=GHOST_DAYS)
@@ -339,22 +366,35 @@ def activity(jobs: list[dict], events: list[dict], ranges: list[tuple[date, date
                       else "interview" if status in INTERVIEW_STATUSES else "withdrawn" if status in {"not_interested", "closed"} else "")
             if bucket:
                 totals["current"][bucket] = totals["current"].get(bucket, 0) + 1
-            totals["responded"] += status == "rejected" or any(item in reached for item in INTERVIEW_STATUSES)
+            totals["responded"] += status == "rejected" or bool(had)
         for day in history:
             if _within(day, ranges):
                 applications.append(row(job, day, status, marked=True))
         if status == "rejected" and _within(reached.get("rejected"), ranges):
             rejections.append(row(job, reached["rejected"], "rejected"))
-        interview_days = sorted((day, item) for item, day in reached.items() if item in INTERVIEW_STATUSES and _within(day, ranges))
-        if interview_days:
-            day, item = interview_days[0]
-            interviews.append(row(job, day, item))
     for rows in (applications, rejections, interviews):
         rows.sort(key=lambda item: (item["sort"], item["company"].casefold()))
     totals["companies"] = len(totals["companies"] - {""})
     span = (min(start for start, _end in ranges), max(end for _start, end in ranges)) if ranges else None
     return {"applications": applications, "rejections": rejections, "interviews": interviews, "overall": totals,
-            "trend": _trend(applied, ranges, language), "span": span}
+            "trend": {**_trend(applied, ranges, language), "interviews": _months(totals["interview_dates"], language, applied)}, "span": span}
+
+
+def _months(days: list[date], language: str, applied: dict[int, list[date]] | None = None) -> list[tuple[str, int]]:
+    """Counts per month, from the first month of the search (or of these dates) to this month, empty months included."""
+    names = TEXT[language]["months"]
+    starts = sorted(days) + sorted(day for values in (applied or {}).values() for day in values)
+    if not days:
+        return []
+    first, last = min(starts), max(max(days), date.today())
+    counts: dict[tuple[int, int], int] = {}
+    for day in days:
+        counts[(day.year, day.month)] = counts.get((day.year, day.month), 0) + 1
+    result, year, month = [], first.year, first.month
+    while (year, month) <= (last.year, last.month):
+        result.append((f"{names[month - 1][:3]} {str(year)[2:]}", counts.get((year, month), 0)))
+        year, month = (year, month + 1) if month < 12 else (year + 1, 1)
+    return result
 
 
 def _trend(applied: dict[int, list[date]], ranges: list[tuple[date, date]], language: str) -> dict:
@@ -409,7 +449,7 @@ def figures(data: dict, options: dict | None = None) -> list[tuple[str, str, str
         (text["f_interview"], percent(overall["interviews"]), text["f_interview_note"]),
         (text["f_ghosted"], str(overall.get("ghosted", 0)), text["f_ghosted_note"]),
         (text["f_reply_days"], median, text["f_reply_note"]),
-        (text["f_interviews"], str(overall["interviews"]), text["f_interviews_note"]),
+        (text["f_interviews"], str(overall.get("interviews_held", overall["interviews"])), text["f_interviews_note"]),
     ]
 
 
@@ -532,6 +572,7 @@ def charts(data: dict, language: str = "de") -> list[dict]:
                                                      for key in ("open", "rejected", "interview", "offer", "withdrawn")])),
         (text["chart_weeks"], bar_chart_png(data.get("trend", {}).get("weeks") or []) if len(data.get("trend", {}).get("weeks") or []) > 1 else None),
         (text["chart_sources"], outcome_chart_png(_top(data["overall"].get("sources") or {}, text["other"]))),
+        (text["chart_interviews"], bar_chart_png(data.get("trend", {}).get("interviews") or [])),
         (text["chart_reply"], bar_chart_png(_reply_buckets(data["overall"].get("reply_days") or []))
          if data["overall"].get("reply_days") else None),
     ):
@@ -562,7 +603,8 @@ def build_content(data: dict, options: dict) -> dict:
         content["sections"].append({"key": "overall", "heading": text["overall"], "paragraphs": [text["overall_intro"]], "table": {
             "headers": [text["metric"], text["count"]], "weights": [4, 1],
             "rows": [[text["m_applications"], overall["applications"]], [text["m_companies"], overall["companies"]],
-                     [text["m_rejections"], overall["rejections"]], [text["m_interviews"], overall["interviews"]],
+                     [text["m_rejections"], overall["rejections"]], [text["m_interview_roles"], overall["interviews"]],
+                     [text["m_interviews_held"], overall.get("interviews_held", overall["interviews"])],
                      [text["m_offers"], overall["offers"]], [text["m_open"], overall["open"]]]}})
     if "figures" in sections:
         content["sections"].append({"key": "figures", "heading": text["figures"], "paragraphs": [], "table": None,

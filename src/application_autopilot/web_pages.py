@@ -353,9 +353,29 @@ def role_marks_bar(ctx, job: dict, key: str, marks: dict | None = None) -> None:
         st.rerun()
     rounds = entry.get("interviews", [])
     open_rounds = [item for item in rounds if not item.get("done") and not item.get("outcome")]
-    with interview_col.popover("🎤 Interview" + (f" · {len(open_rounds)}" if open_rounds else ""), width="stretch",
-                               help="Mark that an interview is coming, with or without a date."):
+    held = _role_marks.held_interviews(rounds)
+    label = "🎤 Interview" + (f" · {len(held)} had" if held else "") + (f" · {len(open_rounds)} coming" if open_rounds else "")
+    with interview_col.popover(label, width="stretch",
+                               help="How many interviews you had for this role, and interviews that are coming, with or without a date."):
+        interviews_had_counter(job, key=f"{key}_{job_id}", held=len(held))
         interview_editor(ctx, job, key=f"{key}_{job_id}", rounds=rounds)
+
+
+def interviews_had_counter(job: dict, key: str, held: int) -> None:
+    """Quick count of the interviews you had for a role; they show in the stats, charts and the report."""
+    job_id = int(job["id"])
+    with st.form(f"iv_count_{key}", border=True):
+        count = st.number_input("Interviews you had for this role", min_value=0, max_value=30, value=held, step=1,
+                                help="Counts in Reports & salary and in the report for the Agentur für Arbeit. Lowering it removes only "
+                                     "interviews added with this count, never rounds you described below.")
+        when = st.date_input("Date of the interviews you add (optional)", value=None, format="YYYY-MM-DD",
+                             help="Dated interviews appear in the interviews-per-month chart.")
+        saved = st.form_submit_button("Save count", width="stretch")
+    if saved and int(count) != held:
+        result = _role_marks.set_interviews_had(job_id, int(count), on=when.isoformat() if when else "", company=str(job.get("company") or ""))
+        if result != int(count):
+            st.toast(f"Now {result}: rounds you described are kept. Remove them below if you want a lower count.")
+        st.rerun()
 
 
 def interview_editor(ctx, job: dict, key: str, rounds: list[dict] | None = None) -> None:
@@ -1930,12 +1950,15 @@ def reports_and_salary(ctx, jobs: list[dict]) -> None:
         csv_export_section(ctx, jobs)
     with report_tab:
         metrics = report_metrics(jobs)
+        interview_data = interview_activity(jobs)
         ui.stat_row([
             ("Roles tracked", metrics["total"], f"{metrics['active']} active", "🗂️", "blue"),
             ("Applied", metrics["applied"], "incl. unconfirmed", "📨", "teal"),
             ("Response rate", f"{metrics['response_rate']}%", "replies incl. rejections", "💬", "violet"),
-            ("Interviews", metrics["interviews"], f"{metrics['offers']} offer(s)", "🎤", "green"),
+            ("Interviews had", interview_data["overall"]["interviews_held"],
+             f"{interview_data['overall']['interviews']} role(s) · {metrics['offers']} offer(s)", "🎤", "green"),
         ])
+        interviews_per_month_panel(interview_data)
         left, right = st.columns([1, 1], gap="large")
         with left:
             with st.container(border=True):
@@ -2009,6 +2032,37 @@ def _report_sources() -> tuple[dict[int, str], list[dict]]:
         return job_channels(connection), [dict(row) for row in list_status_events(connection)]
     finally:
         connection.close()
+
+
+def _interview_rounds() -> dict[int, list[dict]]:
+    """Interview rounds recorded on the role cards, by job id."""
+    return {int(key): value.get("interviews", []) for key, value in _role_marks.load_marks().items() if value.get("interviews")}
+
+
+def interview_activity(jobs: list[dict]) -> dict:
+    from application_autopilot import agency_report as agency
+
+    channels, events = _report_sources()
+    return agency.activity(jobs, events, [], channels=channels, language="en", rounds=_interview_rounds())
+
+
+def interviews_per_month_panel(data: dict) -> None:
+    """Interviews over time on the Reports page: every round you had, per month."""
+    months = data["trend"]["interviews"]
+    overall = data["overall"]
+    with st.container(border=True):
+        st.markdown("#### Interviews per month")
+        if not months:
+            st.caption("No interviews recorded yet. Set how many interviews you had on a role card (🎤 Interview) to see them here.")
+            return
+        busiest = max(months, key=lambda item: item[1])
+        st.caption(f"{overall['interviews_held']} interview(s) for {overall['interviews']} role(s). Busiest month: {busiest[0]} ({busiest[1]}). "
+                   "Interviews without a date count in the total but not per month.")
+        chart = {"Month": [label for label, _count in months], "Interviews": [count for _label, count in months]}
+        try:
+            st.bar_chart(chart, x="Month", y="Interviews", color="#257de0", height=220, sort=False)  # keep months in order
+        except TypeError:  # Streamlit without the sort option
+            st.bar_chart(chart, x="Month", y="Interviews", color="#257de0", height=220)
 
 
 def csv_export_section(ctx, jobs: list[dict]) -> None:
@@ -2147,7 +2201,7 @@ def agency_report_section(ctx, jobs: list[dict]) -> None:
         signature = st.checkbox("Add a line for place, date and signature", value=bool(saved.get("signature", True)), key="agency_signature")
 
     channels, events = _report_sources()
-    data = agency.activity(jobs, events, ranges, channels=channels, language=language)
+    data = agency.activity(jobs, events, ranges, channels=channels, language=language, rounds=_interview_rounds())
     overall = data["overall"]
     ui.stat_row([
         ("Applications (all time)", overall["applications"], f"{overall['companies']} employer(s)", "📨", "blue"),
