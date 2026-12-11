@@ -155,6 +155,34 @@ def log_past_interviews(job_id: int, count: int, *, dates: list[str] | None = No
     return created
 
 
+def held_interviews(rounds: list[dict], today: date | None = None) -> list[dict]:
+    """The rounds that took place: marked done, with an outcome, or dated today or earlier."""
+    today = today or date.today()
+    return [item for item in rounds
+            if item.get("done") or item.get("outcome") or ((_day(item.get("date")) or today + timedelta(days=1)) <= today)]
+
+
+def set_interviews_had(job_id: int, count: int, *, on: str = "", company: str = "", directory=None) -> int:
+    """The quick "interviews you had" count on a role card. A higher count adds rounds that took place (dated ``on``,
+    or undated); a lower count removes only rounds added this way, never ones you described. Returns the new count."""
+    count = max(0, min(30, int(count)))
+    held = held_interviews(interviews_for(job_id, directory=directory))
+    if count > len(held):
+        created = log_past_interviews(job_id, count - len(held), dates=[on] * (count - len(held)) if on else None,
+                                      note="Added with the interview count", company=company, directory=directory)
+        marks = load_marks(directory)
+        ids = {item["id"] for item in created}
+        for item in marks[str(int(job_id))]["interviews"]:
+            if item["id"] in ids:
+                item["quick"] = True
+        _save(marks, directory)
+    elif count < len(held):
+        quick = [item for item in held if item.get("quick")]
+        for item in sorted(quick, key=lambda entry: entry.get("created_at", ""), reverse=True)[:len(held) - count]:
+            remove_interview(job_id, item["id"], directory)
+    return len(held_interviews(interviews_for(job_id, directory=directory)))
+
+
 _COMPANY_NOISE = re.compile(r"\b(gmbh|ag|se|kg|co|inc|ltd|llc|plc|bv|sarl|s\.a\.|ug|haftungsbeschränkt|group|holding|germany|deutschland)\b\.?", re.I)
 
 

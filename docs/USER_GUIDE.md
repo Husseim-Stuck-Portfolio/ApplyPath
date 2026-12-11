@@ -38,7 +38,21 @@ Use the visible browser helper to fill empty, clearly labelled fields from your 
 
 Before each submission, review the employer, role, website, files, and answers. Approve only that specific application. If the result is unclear, record it as unknown, check the employer site or email, and do not blindly resubmit.
 
-## 6. Understand network use
+## 6. Report your search and export your records
+
+Open **Grow → Reports & salary**.
+
+- **Report for the Agentur für Arbeit** builds a proof of your own job search efforts (Nachweis der Eigenbemühungen). It starts with the overall picture of all your applications since the search began, the summary of the period, key figures (response rate, interview rate, applications per week, applications without a reply for over 30 days, typical days to a reply) and charts (applications per month, where all your applications stand, applications per week in the period, applications by source, time to a reply), then lists the applications, rejections and interviews of the period you choose. An application counts once, even when it was imported and also marked as applied by hand, or when the same role was saved twice.
+  - **Period:** the last N days (30 by default), one or more whole months, or a from/to date range.
+  - **Customise:** report language (German or English), your name, customer number (Kundennummer / BG-Nummer) and recipient, the title, which sections appear (overall picture, key figures, charts, summary, applications, rejections, interviews) and in which order, which table columns appear (date, employer, position, location, application type, status, link), notes at the end, and a line for place, date and signature. These choices are remembered for the next report.
+  - **Interviews:** set how many interviews you had on any role card (🎤 Interview → Interviews you had), with a date if you want them per month. Every round counts: in the key figures, in the interviews-per-month chart, and as its own row in the interviews table. Reports & salary also shows interviews per month above the offline HTML report.
+  - **Marks:** in the list of applications, those sent in the last 30 days are shaded blue, rejected ones red, and those with no reply for over 30 days carry a small ghost. A legend above the table explains them, and the review table shows the same marks.
+  - **Review:** each table can be edited before export. Untick a row to leave it out, correct any text, or add a row, for example an application sent by post.
+  - **Download** the report as PDF or as a Word (.docx) file that you can edit further, or the table of positions in the period as CSV. Nothing is sent: you hand in or upload the file yourself.
+  - Rejections and interviews are dated from the day the status was set in Hirondesk. Status changes are recorded with their date from this version on; older records use the date of their last status change. Correct a date in the review table if the real date differs.
+- **CSV export** downloads a short table of just the positions and their key facts (title, employer, location, workplace and employment type, status, last application date, link; only the positions you applied to, or all), every saved role with all its fields (one row per role), and every application (one row per application). Choose a semicolon for Excel in German or a comma for international spreadsheets. The files use UTF-8, so umlauts open correctly.
+
+## 7. Understand network use
 
 Hirondesk has no analytics or telemetry and does not send local data to an Hirondesk server. Public job searches, employer pages, submissions, AI requests, and the optional Reactive Resume tracker use the network when you invoke them. See NETWORK_BEHAVIOR.md for exactly what each action sends and for offline limits.
 
