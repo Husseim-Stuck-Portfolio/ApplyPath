@@ -3084,10 +3084,9 @@ def drafts_review(ctx, jobs: list[dict]) -> None:
                         save_prepared_pdf(_data(), job_id, document, pdf.read_bytes(), job=job, language=str((state.get("item") or {}).get("language") or ""))
                     connection = connect()
                     try:
-                        if str(job.get("status")) in {"shortlisted", "preparing"}:
-                            with connection:
-                                from application_autopilot.db import update_status
-                                update_status(connection, job_id, "ready_for_review")
+                        with connection:  # shortlisted if it was not yet, then ready to apply
+                            from application_autopilot.db import mark_documents_approved
+                            mark_documents_approved(connection, job_id)
                     finally:
                         connection.close()
                     item = state.get("item")
